@@ -20,6 +20,7 @@ public class RagMessaging {
     private final JdbcTemplate jdbc;
     private final RabbitTemplate rabbit;
     private final KnowledgeService knowledge;
+    @org.springframework.beans.factory.annotation.Value("${ai.rag.dispatch-batch-size:100}") private int batchSize;
     public RagMessaging(JdbcTemplate jdbc,RabbitTemplate rabbit,KnowledgeService knowledge) { this.jdbc=jdbc;this.rabbit=rabbit;this.knowledge=knowledge; }
     @Bean
     Declarables ragTopology() {
@@ -31,7 +32,7 @@ public class RagMessaging {
     @Scheduled(fixedDelayString="${ai.rag.dispatch-ms:2000}",initialDelayString="${ai.rag.dispatch-initial-ms:5000}")
     public void dispatch() {
         for(String id:jdbc.queryForList("select o.document_id from rag_outbox o join rag_document d on d.id=o.document_id where o.next_send<=CURRENT_TIMESTAMP and "
-                + "((d.state in ('PENDING','RETRY') and d.next_attempt<=CURRENT_TIMESTAMP) or (d.state='PROCESSING' and d.lease_until<CURRENT_TIMESTAMP)) order by o.next_send limit 10",String.class)) {
+                + "((d.state in ('PENDING','RETRY') and d.next_attempt<=CURRENT_TIMESTAMP) or (d.state='PROCESSING' and d.lease_until<CURRENT_TIMESTAMP)) order by o.next_send limit ?",String.class,batchSize)) {
             try {
                 CorrelationData correlation=new CorrelationData(UUID.randomUUID().toString());
                 rabbit.convertAndSend("timebank.rag","index",id,message -> {
@@ -49,5 +50,10 @@ public class RagMessaging {
     public void consume(String id) {
         try { UUID.fromString(id); } catch(Exception invalid) { throw new org.springframework.amqp.AmqpRejectAndDontRequeueException("无效知识文档编号"); }
         knowledge.process(id);
+    }
+    /** 死信告警：仅记录，不自动恢复，供人工按 documentId 核查。 */
+    @RabbitListener(queues="timebank.rag.work.dead")
+    public void consumeDead(String id) {
+        log.error("知识文档消息进入死信队列，需人工核查 documentId={}", id);
     }
 }

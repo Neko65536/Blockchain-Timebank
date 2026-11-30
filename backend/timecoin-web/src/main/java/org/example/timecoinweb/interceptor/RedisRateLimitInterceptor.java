@@ -27,6 +27,8 @@ public class RedisRateLimitInterceptor implements HandlerInterceptor {
     /** 重量 GET 路径前缀（逗号分隔） */
     @Value("${app.rate-limit.heavy-get-paths:/administrator/chain/overview,/administrator/chain/settlements,/administrator/chain/transactions,/administrator/chain/reconcile/logs}")
     private String heavyGetPaths;
+    /** 反向代理后是否信任 X-Forwarded-For 取真实 IP；仅在可信代理边界开启。 */
+    @Value("${app.rate-limit.trust-forwarded-for:false}") private boolean trustForwardedFor;
     private static final DefaultRedisScript<Long> WINDOW = new DefaultRedisScript<>();
     static {
         WINDOW.setLocation(new org.springframework.core.io.ClassPathResource("rate-limit-sliding.lua"));
@@ -50,8 +52,9 @@ public class RedisRateLimitInterceptor implements HandlerInterceptor {
         boolean auth = "/login".equals(path) || "/register".equals(path);
         Object user = request.getAttribute("authenticatedUserId");
         if (!auth && user == null) return true;
-        // 不直接信任客户端X-Forwarded-For；反向代理须在可信边界配置真实地址。
-        String subject = auth ? "ip:" + Hash.sha3String(request.getRemoteAddr()) : "user:" + user;
+        // 反向代理后 remoteAddr 是代理地址，需在可信边界开启 X-Forwarded-For 才能按真实 IP 限流。
+        String remoteIp = trustForwardedFor ? firstForwardedFor(request) : request.getRemoteAddr();
+        String subject = auth ? "ip:" + Hash.sha3String(remoteIp) : "user:" + user;
         String bucket = auth ? "auth:" : heavyGet ? "heavy:" : "write:";
         int limit = auth ? authLimit : heavyGet ? heavyGetLimit : writeLimit;
         try {
@@ -63,6 +66,13 @@ public class RedisRateLimitInterceptor implements HandlerInterceptor {
         } catch (DataAccessException unavailable) { return reject(response, 503, "限流服务暂不可用，请稍后重试", 3); }
     }
 
+    /** 取 X-Forwarded-For 第一个 IP（真实客户端）；缺失时回退 remoteAddr。 */
+    private String firstForwardedFor(HttpServletRequest request) {
+        String xff = request.getHeader("X-Forwarded-For");
+        if (xff == null || xff.isBlank()) return request.getRemoteAddr();
+        int comma = xff.indexOf(',');
+        return (comma < 0 ? xff : xff.substring(0, comma)).trim();
+    }
     private boolean isHeavyGet(String path) {
         if (heavyGetPaths == null || heavyGetPaths.isBlank()) return false;
         for (String prefix : heavyGetPaths.split(",")) {

@@ -49,7 +49,14 @@ public class NoticeCacheService {
         String lock = key + ":lock";
         try {
             String saved = redis.opsForValue().get(key);
-            if (saved != null) { List<Notice> result = slice(decode(saved), n); hits.increment(); return result; }
+            if (saved != null) {
+                List<Notice> decoded = decode(saved);
+                if (decoded != null) { hits.increment(); return slice(decoded, n); }
+                // 缓存损坏：删除后降级到数据库
+                redis.delete(key);
+                fallbacks.increment();
+                return notices.listRecent(n);
+            }
             misses.increment();
             if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(lock, token, Duration.ofSeconds(3)))) {
                 lockBusy.increment();
@@ -57,7 +64,11 @@ public class NoticeCacheService {
             }
             try {
                 saved = redis.opsForValue().get(key);
-                if (saved != null) return slice(decode(saved), n);
+                if (saved != null) {
+                    List<Notice> decoded = decode(saved);
+                    if (decoded != null) return slice(decoded, n);
+                    redis.delete(key);
+                }
                 List<Notice> rows = notices.listRecent(100);
                 redis.opsForValue().set(key, encode(rows), Duration.ofSeconds(rows.isEmpty() ? 5 : 30 + ThreadLocalRandom.current().nextInt(10)));
                 rebuilds.increment();
@@ -69,9 +80,10 @@ public class NoticeCacheService {
             return notices.listRecent(n);
         }
     }
+    /** 缓存损坏/格式变更时返回 null，由调用方降级到数据库，而不是抛异常导致 500。 */
     private List<Notice> decode(String value) {
         try { return json.readValue(value, new TypeReference<List<Notice>>() { }); }
-        catch (Exception e) { throw new IllegalStateException("公告缓存格式错误", e); }
+        catch (Exception e) { return null; }
     }
     private String encode(List<Notice> value) {
         try { return json.writeValueAsString(value); }

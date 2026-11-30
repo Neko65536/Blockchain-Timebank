@@ -30,13 +30,15 @@ public class SettlementDispatcher {
     private final RabbitTemplate rabbit;
     private final SettlementService settlements;
     private final org.example.timecoinweb.config.ShardRouting routing;
+    /** 每轮扫描的 outbox 批次大小，避免积压时吞吐受限。 */
+    @org.springframework.beans.factory.annotation.Value("${settlement.dispatch-batch-size:100}") private int batchSize;
 
     /** confirm仅表示broker接收；未完成订单仍定期重投，覆盖发布后崩溃、broker恢复等窗口。 */
     @Scheduled(fixedDelayString = "${settlement.dispatch-ms:1000}", initialDelayString = "${settlement.dispatch-initial-ms:1000}")
     public void dispatch() {
         List<String> ids = jdbc.queryForList("select o.order_id from settlement_outbox o join settlement_order s on s.id=o.order_id"+routing.bindingCondition()
                 + "where "+routing.all("o.created_at")+" and "+routing.all("s.created_at")+" and o.next_send<=CURRENT_TIMESTAMP and ((s.state in ('PENDING','RETRY') and s.next_attempt<=CURRENT_TIMESTAMP) "
-                + "or (s.state='PROCESSING' and s.lease_until<CURRENT_TIMESTAMP)) order by o.next_send limit 10", String.class);
+                + "or (s.state='PROCESSING' and s.lease_until<CURRENT_TIMESTAMP)) order by o.next_send limit ?", String.class, batchSize);
         for (String id : ids) {
             try {
                 publish(id);
@@ -69,5 +71,12 @@ public class SettlementDispatcher {
         catch (IllegalArgumentException invalid) { throw new AmqpRejectAndDontRequeueException("无效结算编号"); }
         // AUTO ack在方法返回后发生。数据库不可用时抛异常进入DLQ，outbox仍会重新投递。
         settlements.process(id);
+    }
+
+    /** 死信告警：不重投、不自动恢复，仅记录供人工按 orderId 核查；正常兜底依赖 outbox 重投。 */
+    @RabbitListener(queues = SettlementMessaging.QUEUE + ".dead")
+    public void consumeDead(Message message) {
+        String id = new String(message.getBody(), StandardCharsets.UTF_8);
+        log.error("结算消息进入死信队列，需人工核查 orderId={}", id);
     }
 }

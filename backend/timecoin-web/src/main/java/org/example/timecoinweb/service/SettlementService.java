@@ -2,6 +2,7 @@ package org.example.timecoinweb.service;
 
 import tools.jackson.databind.ObjectMapper;
 import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
 import org.example.pojo.Activity;
 import org.example.pojo.VolActivity;
 import org.example.timecoinweb.config.BlockchainProperties;
@@ -20,6 +21,7 @@ import java.time.Instant;
 import java.util.*;
 
 /** 数据库保存事实，MQ只负责唤醒。所有重试都复用结算编号和原签名交易。 */
+@Slf4j
 @Service
 public class SettlementService {
     private final JdbcTemplate jdbc;
@@ -152,11 +154,19 @@ public class SettlementService {
     /** 不持有业务事务等待RPC；过期租约可恢复，旧消费者不能提交新消费者的结果。 */
     public void process(String id) {
         String lease = UUID.randomUUID().toString();
-        int claimed = jdbc.update("update settlement_order set state='PROCESSING',lease_token=?,lease_until=?,attempts=attempts+1,updated_at=CURRENT_TIMESTAMP "
-                        + "where "+routing.at("order",id)+" and id=? and ((state in ('PENDING','RETRY') and next_attempt<=CURRENT_TIMESTAMP) or (state='PROCESSING' and lease_until<CURRENT_TIMESTAMP))",
-                lease, Timestamp.from(Instant.now().plusMillis(leaseMs)), id);
-        if (claimed == 0) return;
-        Order order = load(id);
+        final int claimed;
+        final Order order;
+        try {
+            claimed = jdbc.update("update settlement_order set state='PROCESSING',lease_token=?,lease_until=?,attempts=attempts+1,updated_at=CURRENT_TIMESTAMP "
+                            + "where "+routing.at("order",id)+" and id=? and ((state in ('PENDING','RETRY') and next_attempt<=CURRENT_TIMESTAMP) or (state='PROCESSING' and lease_until<CURRENT_TIMESTAMP))",
+                    lease, Timestamp.from(Instant.now().plusMillis(leaseMs)), id);
+            if (claimed == 0) return;
+            order = load(id);
+        } catch (org.springframework.dao.DataAccessException dbDown) {
+            // 数据库暂不可用：静默返回，依赖 outbox 下轮重投（带 next_send 延迟），避免消息无限快速 requeue
+            log.warn("结算抢占阶段数据库不可用，等待 outbox 重投 orderId={}", id);
+            return;
+        }
         try {
             String ref = "VOLUNTEER_REWARD".equals(order.bizType) ? "activity:" + order.activityId + ",vol:" + order.volunteerId : order.id;
             String hash = "ADMIN_MINT".equals(order.bizType)
