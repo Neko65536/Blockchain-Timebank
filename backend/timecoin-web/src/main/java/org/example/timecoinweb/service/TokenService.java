@@ -29,6 +29,7 @@ import java.util.UUID;
 public class TokenService {
     private final JdbcTemplate jdbc;
     private final UserMapper userMapper;
+    private final UserAuthCache authCache;
 
     /** N1：refresh token TTL，默认 7 天；生产可缩短。 */
     @Value("${app.auth.refresh-ttl-ms:604800000}")
@@ -68,14 +69,16 @@ public class TokenService {
                         rs.getInt("used"), rs.getInt("revoked"), rs.getTimestamp("expires_at").toLocalDateTime()}, hash);
         if (rows.size() != 1) throw unauthorized();
         Object[] row = rows.get(0);
-        if (((Number) row[3]).intValue() != 0 || ((Number) row[4]).intValue() != 0
-                || ((java.time.LocalDateTime) row[5]).isBefore(java.time.LocalDateTime.now())) {
-            // 重放：撤销整个 family + 递增令牌版本，使该用户所有 token 立即失效
+        // 原子占用：仅当未使用/未撤销/未过期时置 used=1；并发下只有一个请求成功，其余判定为重放。
+        int occupied = jdbc.update("update refresh_token set used=1 where id=? and used=0 and revoked=0 and expires_at>?",
+                row[0], java.sql.Timestamp.valueOf(java.time.LocalDateTime.now()));
+        if (occupied != 1) {
+            // 重放/并发竞争：撤销整个 family + 递增令牌版本，使该用户所有 token 立即失效
             jdbc.update("update refresh_token set revoked=1 where family_id=?", row[2]);
             userMapper.bumpTokenVersion((Integer) row[1]);
+            authCache.invalidate((Integer) row[1]);
             throw unauthorized();
         }
-        jdbc.update("update refresh_token set used=1 where id=?", row[0]);
         return issueRefreshToken((Integer) row[1]);
     }
 
@@ -92,12 +95,14 @@ public class TokenService {
     public void logout(Integer userId) {
         jdbc.update("update refresh_token set revoked=1 where user_id=?", userId);
         userMapper.bumpTokenVersion(userId);
+        authCache.invalidate(userId);
     }
 
     /** 改密/冻结联动：仅递增令牌版本。 */
     public void revokeAll(Integer userId) {
         jdbc.update("update refresh_token set revoked=1 where user_id=?", userId);
         userMapper.bumpTokenVersion(userId);
+        authCache.invalidate(userId);
     }
 
     private static ResponseStatusException unauthorized() {

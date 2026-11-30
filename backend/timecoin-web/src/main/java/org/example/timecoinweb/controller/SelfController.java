@@ -27,6 +27,9 @@ import java.util.Map;
 @Slf4j
 @RequestMapping("/info")
 public class SelfController {
+    /** 头像上传允许的扩展名白名单（小写）。 */
+    private static final java.util.Set<String> ALLOWED_IMAGE_EXT =
+            java.util.Set.of(".jpg", ".jpeg", ".png", ".gif", ".webp");
     @Autowired
     private RegisterService registerService;
     @Autowired
@@ -146,7 +149,11 @@ public class SelfController {
         if (originalFilename == null || !originalFilename.contains(".")) {
             return Result.error("文件名无效");
         }
-        String extname = originalFilename.substring(originalFilename.lastIndexOf("."));
+        String extname = originalFilename.substring(originalFilename.lastIndexOf(".")).toLowerCase();
+        if (!ALLOWED_IMAGE_EXT.contains(extname)) {
+            return Result.error("仅支持 jpg/jpeg/png/gif/webp 图片");
+        }
+        // 只用「用户 id + 白名单后缀」重命名，杜绝路径穿越与任意扩展名。
         String local = id + extname;
         log.info("保存头像文件名：{}", local);
 

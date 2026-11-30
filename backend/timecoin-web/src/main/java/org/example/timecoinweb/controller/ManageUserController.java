@@ -26,6 +26,8 @@ public class ManageUserController {
     RegisterService registerService;
     @Autowired
     org.example.timecoinweb.mapper.UserMapper userMapper;
+    @Autowired
+    org.example.timecoinweb.service.UserAuthCache authCache;
 
     //条件查询用户
     @GetMapping
@@ -87,6 +89,7 @@ public class ManageUserController {
         if (status != 0 && status != 1) return Result.error("status 必须为 1(正常) 或 0(冻结)");
         if (userMapper.selectById(userId) == null) return Result.error("用户不存在");
         userMapper.setStatus(userId, status);
+        authCache.invalidate(userId);
         return Result.success();
     }
 

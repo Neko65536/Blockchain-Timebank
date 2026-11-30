@@ -573,7 +573,7 @@ class TimecoinWebApplicationTests {
     @Test
     void whitelistMatchesPathsRatherThanKeywords() throws Exception {
         org.example.timecoinweb.interceptor.LoginCheckInterceptor interceptor =
-                new org.example.timecoinweb.interceptor.LoginCheckInterceptor(mock(org.example.timecoinweb.mapper.UserMapper.class));
+                new org.example.timecoinweb.interceptor.LoginCheckInterceptor(mock(org.example.timecoinweb.mapper.UserMapper.class), new org.example.timecoinweb.service.UserAuthCache(0));
         for (String path : List.of("/administrator/login", "/administrator/register", "/administrator/image", "/users/old/info")) {
             org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest("GET", path);
             org.springframework.mock.web.MockHttpServletResponse response = new org.springframework.mock.web.MockHttpServletResponse();
@@ -901,12 +901,14 @@ class TimecoinWebApplicationTests {
 
     // ===== J4：用户冻结即时失效 =====
     @Autowired org.example.timecoinweb.mapper.UserMapper usersMapper;
+    @Autowired org.example.timecoinweb.service.UserAuthCache authCache;
 
     @Test
     void frozenUserCannotUseTokenOrLoginUntilUnfrozen() throws Exception {
         // 冻结前可访问
         mvc.perform(get("/users/old").header("token", token(2, 1))).andExpect(status().isOk());
         usersMapper.setStatus(2, (short) 0);
+        authCache.invalidate(2); // 直接改库后同步失效认证缓存（对应业务路径 ManageUserController.setStatus）
         // 冻结后 token 即时失效
         mvc.perform(get("/users/old").header("token", token(2, 1))).andExpect(status().isUnauthorized());
         // 冻结后不能登录
@@ -916,6 +918,7 @@ class TimecoinWebApplicationTests {
         assertNull(reg.login(login));
         // 解冻恢复
         usersMapper.setStatus(2, (short) 1);
+        authCache.invalidate(2);
         mvc.perform(get("/users/old").header("token", token(2, 1))).andExpect(status().isOk());
     }
 

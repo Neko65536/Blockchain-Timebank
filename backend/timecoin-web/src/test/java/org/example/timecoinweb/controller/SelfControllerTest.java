@@ -129,4 +129,25 @@ class SelfControllerTest {
         assertEquals("88", body.get("balance"));
         assertEquals(Boolean.TRUE, body.get("chainReady"));
     }
+
+    @Test
+    void setPhotoRejectsDisallowedExtension() throws Exception {
+        org.springframework.web.multipart.MultipartFile image = mock(org.springframework.web.multipart.MultipartFile.class);
+        when(image.getOriginalFilename()).thenReturn("evil.exe");
+
+        Result r = controller.setPhoto(image, token(1));
+
+        assertEquals(0, r.getCode().intValue());
+        assertEquals("仅支持 jpg/jpeg/png/gif/webp 图片", r.getMsg());
+    }
+
+    @Test
+    void setPhotoRejectsPathTraversalName() throws Exception {
+        org.springframework.web.multipart.MultipartFile image = mock(org.springframework.web.multipart.MultipartFile.class);
+        when(image.getOriginalFilename()).thenReturn("a.jpg/../evil");
+
+        Result r = controller.setPhoto(image, token(1));
+
+        assertEquals(0, r.getCode().intValue());
+    }
 }

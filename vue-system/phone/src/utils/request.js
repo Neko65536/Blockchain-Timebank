@@ -37,23 +37,18 @@ request.interceptors.request.use(
 
 // 响应拦截器
 request.interceptors.response.use(
-  response => {
-    // 对响应数据做些什么
-    if (response.status === 404) {
-      router.push('/404'); // 跳转到404页面
-    } else if (response.data.code === 0 && router.currentRoute.path !== '/' && response.data.msg === "NOT_LOGIN") {
-      alert('身份验证失败，请重新登录。');
-      store.commit('removeToken');
-      router.push('/'); // 重定向到登录页面
-      removeToken('token'); // 清除本地存储的token
-    }
-    return response.data;
-  },
+  response => response.data,
   error => {
-    if (error.response && error.response.status === 401) {
-      removeToken('token');
+    const status = error.response && error.response.status;
+    if (status === 401) {
+      // 未登录 / token 失效 / 令牌已撤销
+      removeToken();
       store.commit('removeToken');
       if (router.currentRoute.path !== '/') router.push('/');
+    } else if (status === 403) {
+      // 无权限或强制改密：给出明确提示，不强制登出
+      const msg = error.response.data && error.response.data.msg;
+      alert(msg === 'MUST_CHANGE_PASSWORD' ? '请先修改初始密码' : '没有访问权限');
     }
     return Promise.reject(error);
   }

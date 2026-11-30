@@ -20,6 +20,7 @@ import jakarta.servlet.http.HttpServletResponse;
 @RequiredArgsConstructor
 public class LoginCheckInterceptor implements HandlerInterceptor {
     private final UserMapper userMapper;
+    private final org.example.timecoinweb.service.UserAuthCache authCache;
 
     /** N2：是否强制管理员首登改密；dev 默认关闭，生产开启。 */
     @org.springframework.beans.factory.annotation.Value("${app.auth.enforce-password-change:false}")
@@ -55,7 +56,7 @@ public class LoginCheckInterceptor implements HandlerInterceptor {
         Object roleClaim = claims.get("role");
         if (!(id instanceof Integer) || !(roleClaim instanceof Integer)) return reject(response, 401, "NOT_LOGIN");
         int role = (Integer) roleClaim;
-        User user = userMapper.selectById((Integer) id);
+        User user = authCache.get((Integer) id, () -> userMapper.selectById((Integer) id));
         if (user == null || user.getRole() == null || user.getRole() != role || role < 1 || role > 3) {
             return reject(response, 401, "NOT_LOGIN");
         }

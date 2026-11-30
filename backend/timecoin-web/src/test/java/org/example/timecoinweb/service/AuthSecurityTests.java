@@ -50,7 +50,7 @@ class AuthSecurityTests {
     }
 
     private TokenService tokenService() {
-        TokenService t = new TokenService(jdbc, users);
+        TokenService t = new TokenService(jdbc, users, new UserAuthCache(0));
         ReflectionTestUtils.setField(t, "refreshTtlMs", 600_000L);
         return t;
     }
