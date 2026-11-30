@@ -25,7 +25,7 @@ class RagTests {
         jdbc=new JdbcTemplate(ds);embedding=spy(new EmbeddingService(json));
         ReflectionTestUtils.setField(embedding,"mode","local-hash");ReflectionTestUtils.setField(embedding,"url","");
         ReflectionTestUtils.setField(embedding,"model","test");ReflectionTestUtils.setField(embedding,"dimensions",512);
-        knowledge=new KnowledgeService(jdbc,new DataSourceTransactionManager(ds),embedding,json);
+        knowledge=new KnowledgeService(jdbc,new DataSourceTransactionManager(ds),embedding,json, java.util.Optional.empty());
         ReflectionTestUtils.setField(knowledge,"mqEnabled",true);
         index=new InMemoryVectorIndex(jdbc,json);model=mock(AiChatService.class);when(model.groundingKey()).thenReturn("test");
         answers=new RagAnswerService(knowledge,embedding,index,model,json,mock(StringRedisTemplate.class));

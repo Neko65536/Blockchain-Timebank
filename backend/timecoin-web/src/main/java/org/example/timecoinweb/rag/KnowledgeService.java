@@ -1,6 +1,7 @@
 package org.example.timecoinweb.rag;
 
 import tools.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -13,16 +14,21 @@ import java.time.Instant;
 import java.util.*;
 import org.web3j.crypto.Hash;
 
+@Slf4j
 @Service
 public class KnowledgeService {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final EmbeddingService embedding;
     private final ObjectMapper json;
+    /** Milvus 等外部向量后端（memory 模式下为 null，不需要双写）。 */
+    private final VectorWriter vectorWriter;
     /** MQ 关闭时同步处理（本地演示无需 RabbitMQ）；开启时走 RagMessaging 异步。 */
     @Value("${ai.rag.mq-enabled:true}") private boolean mqEnabled;
-    public KnowledgeService(JdbcTemplate jdbc, PlatformTransactionManager manager, EmbeddingService embedding, ObjectMapper json) {
+    public KnowledgeService(JdbcTemplate jdbc, PlatformTransactionManager manager, EmbeddingService embedding, ObjectMapper json,
+                            java.util.Optional<VectorWriter> vectorWriter) {
         this.jdbc=jdbc; this.tx=new TransactionTemplate(manager); this.embedding=embedding; this.json=json;
+        this.vectorWriter = vectorWriter.orElse(null);
     }
     public long version() { return jdbc.queryForObject("select version_value from rag_revision where id=1", Long.class); }
     public List<Map<String,Object>> list() {
@@ -61,6 +67,9 @@ public class KnowledgeService {
             int changed=jdbc.update("update rag_document set state='DELETED',lease_token=null,lease_until=null where id=? and state<>'DELETED'",id);
             if (changed>0) { jdbc.update("delete from rag_chunk where document_id=?",id); jdbc.update("update rag_revision set version_value=version_value+1 where id=1"); }
         });
+        if (vectorWriter != null) {
+            try { vectorWriter.deleteDocument(embedding.key(), id); } catch (Exception e) { log.warn("外部向量库删除失败 documentId={}", id, e); }
+        }
     }
     public void retry(String id) {
         int n=jdbc.update("update rag_document set state='RETRY',attempts=0,next_attempt=CURRENT_TIMESTAMP,last_error=null where id=? and state='REVIEW' and embedding_key=?",id,embedding.key());
@@ -89,6 +98,16 @@ public class KnowledgeService {
                 for(int i=0;i<chunks.size();i++) jdbc.update("insert into rag_chunk(id,document_id,ordinal_value,content,vector_json) values(?,?,?,?,?)",id+":"+i,id,i,chunks.get(i),encoded.get(i));
                 jdbc.update("update rag_revision set version_value=version_value+1 where id=1");
             });
+            // DB 提交后写外部向量后端（最终一致）：DB 是事实源，Milvus 失败不阻塞文档就绪，可从 DB 重建。
+            if (vectorWriter != null) {
+                try {
+                    List<VectorWriter.Chunk> vchunks = new ArrayList<>(chunks.size());
+                    for (int i = 0; i < chunks.size(); i++) vchunks.add(new VectorWriter.Chunk(id + ":" + i, chunks.get(i), i, vectors.get(i)));
+                    vectorWriter.upsert(embedding.key(), id, (String) doc.get("title"), ((Number) doc.get("audience")).intValue(), vchunks);
+                } catch (Exception e) {
+                    log.warn("外部向量库写入失败（可从 DB 重建）documentId={}", id, e);
+                }
+            }
         } catch(Exception failed) {
             // 不保存模型响应、凭据或内部异常文本。
             int attempts=((Number)doc.get("attempts")).intValue();

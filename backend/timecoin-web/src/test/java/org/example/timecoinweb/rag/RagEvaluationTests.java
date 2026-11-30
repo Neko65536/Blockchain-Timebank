@@ -43,7 +43,7 @@ class RagEvaluationTests {
         configure(embedding,"model",remote?env("AI_RAG_EMBEDDING_MODEL","text-embedding-v3"):"offline-evaluation-v1");
         configure(embedding,"url",remote?env("AI_RAG_EMBEDDING_URL",""):"");
         configure(embedding,"apiKey",remote?env("AI_RAG_EMBEDDING_KEY",""):"");
-        var knowledge=new KnowledgeService(jdbc,new DataSourceTransactionManager(ds),embedding,json);
+        var knowledge=new KnowledgeService(jdbc,new DataSourceTransactionManager(ds),embedding,json, java.util.Optional.empty());
         var index=new InMemoryVectorIndex(jdbc,json);
         var model=new AiChatService();
         configure(model,"enabled","model".equals(answerMode));

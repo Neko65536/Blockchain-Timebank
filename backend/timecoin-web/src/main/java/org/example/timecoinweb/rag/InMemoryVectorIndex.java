@@ -1,12 +1,14 @@
 package org.example.timecoinweb.rag;
 
 import tools.jackson.databind.ObjectMapper;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import java.util.*;
 
 /** 向量持久化在DB，实例按知识库版本重建内存快照；小规模全量余弦检索，不是ANN。 */
 @Component
+@ConditionalOnProperty(name = "rag.index", havingValue = "memory", matchIfMissing = true)
 public class InMemoryVectorIndex implements VectorIndex {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
