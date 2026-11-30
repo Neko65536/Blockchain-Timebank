@@ -64,7 +64,7 @@ public class SettlementDispatcher {
         if (!confirmed.isAck() || correlation.getReturned() != null) throw new IllegalStateException("结算消息未可靠路由");
     }
 
-    @RabbitListener(queues = SettlementMessaging.QUEUE, concurrency = "1")
+    @RabbitListener(queues = SettlementMessaging.QUEUE, concurrency = "${settlement.consume-concurrency:1}")
     public void consume(Message message) {
         String id = new String(message.getBody(), StandardCharsets.UTF_8);
         try { UUID.fromString(id); }

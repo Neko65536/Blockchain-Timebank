@@ -46,7 +46,7 @@ public class RagMessaging {
             }
         }
     }
-    @RabbitListener(queues="timebank.rag.work",concurrency="1")
+    @RabbitListener(queues="timebank.rag.work",concurrency="${ai.rag.consume-concurrency:1}")
     public void consume(String id) {
         try { UUID.fromString(id); } catch(Exception invalid) { throw new org.springframework.amqp.AmqpRejectAndDontRequeueException("无效知识文档编号"); }
         knowledge.process(id);
