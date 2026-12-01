@@ -45,14 +45,16 @@ public class RagAnswerService {
             List<VectorIndex.Hit> hits=index.search(version,embedding.key(),role,embedding.embed(List.of(q)).get(0),5,minimum);
             hits = knowledge.publishedHits(hits, role);
             Map<String,Object> result;
-            if(hits.isEmpty()) result=response("知识库暂无足够依据，请补充问题或联系社区工作人员核实。","NO_EVIDENCE",List.of());
+            if(hits.isEmpty()) result=noEvidence();
             else if("extractive".equals(mode)) {
                 VectorIndex.Hit hit=hits.get(0);
                 result=response(hit.getText(),"EXTRACTIVE",List.of(citation(hit,hit.getText())));
             } else if("model".equals(mode)) {
                 result=validate(model.groundedAnswer(q,json.writeValueAsString(hits)),hits);
-                String outputGuard=model.guardrailReplyForModelOutput(roleName,(String)result.get("reply"));
-                if(outputGuard!=null) result=response(outputGuard,"GUARDRAIL",List.of());
+                if ("MODEL".equals(result.get("mode"))) {
+                    String outputGuard=model.guardrailReplyForModelOutput(roleName,(String)result.get("reply"));
+                    if(outputGuard!=null) result=response(outputGuard,"GUARDRAIL",List.of());
+                }
             } else throw new IllegalStateException("问答模式无效");
             checkVersion(version);
             if(cached) redis.opsForValue().set(key,json.writeValueAsString(result),Duration.ofSeconds("NO_EVIDENCE".equals(result.get("mode"))?10:120+ThreadLocalRandom.current().nextInt(31)));
@@ -65,6 +67,10 @@ public class RagAnswerService {
     Map<String,Object> validate(String raw,List<VectorIndex.Hit> hits) throws Exception {
         JsonNode root=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(raw);
         JsonNode answer=root.path("answer"), refs=root.path("citations");
+        if ("NO_EVIDENCE".equals(root.path("status").asText())) {
+            if (!refs.isArray() || !refs.isEmpty()) throw new IllegalStateException("拒答结果含有无效引用");
+            return noEvidence();
+        }
         if(!answer.isTextual() || answer.asText().isBlank() || answer.asText().length()>4000 || !refs.isArray() || refs.size()==0 || refs.size()>hits.size())
             throw new IllegalStateException("模型没有提供有效依据");
         List<Map<String,Object>> citations=new ArrayList<>(); Set<String> used=new HashSet<>();
@@ -78,4 +84,7 @@ public class RagAnswerService {
     }
     private Map<String,Object> citation(VectorIndex.Hit hit,String quote) { return Map.of("chunkId",hit.getChunkId(),"documentId",hit.getDocumentId(),"title",hit.getTitle(),"ordinal",hit.getOrdinal(),"quote",quote); }
     private Map<String,Object> response(String reply,String mode,List<?> citations) { return Map.of("reply",reply,"mode",mode,"citations",citations); }
+    private Map<String,Object> noEvidence() {
+        return response("知识库暂无足够依据，请补充问题或联系社区工作人员核实。", "NO_EVIDENCE", List.of());
+    }
 }

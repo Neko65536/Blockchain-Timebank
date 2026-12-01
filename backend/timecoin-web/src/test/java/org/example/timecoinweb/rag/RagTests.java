@@ -92,6 +92,10 @@ class RagTests {
     @Test void forgedOrAbsentCitationIsRejected() throws Exception {
         VectorIndex.Hit hit=new VectorIndex.Hit("id","doc","标题","志愿者请进入活动列表选择可报名活动",0,1);
         List<VectorIndex.Hit> hits=List.of(hit);
+        var abstained=answers.validate("{\"status\":\"NO_EVIDENCE\",\"answer\":\"未经验证的说法\",\"citations\":[]}",hits);
+        assertEquals("NO_EVIDENCE",abstained.get("mode"));
+        assertEquals(List.of(),abstained.get("citations"));
+        assertFalse(abstained.get("reply").toString().contains("未经验证的说法"));
         assertThrows(Exception.class,()->answers.validate("{\"answer\":\"答案\",\"citations\":[]}",hits));
         assertThrows(Exception.class,()->answers.validate("{\"answer\":\"答案\",\"citations\":[{\"chunkId\":\"fake\",\"quote\":\"志愿者请进入活动列表选择可报名活动\"}]}",hits));
         assertThrows(Exception.class,()->answers.validate("{\"answer\":\"答案\",\"citations\":[{\"chunkId\":\"id\",\"quote\":\"这是一段来源资料里面并不存在的引文\"}]}",hits));
