@@ -540,6 +540,7 @@ public class TimeCoinChainService {
     private void loadFiscoLogs(int limit,List<Log> logs,Map<BigInteger,Long> timestamps) {
         org.fisco.bcos.sdk.v3.client.Client client=fiscoProvider.getObject();
         BigInteger current=client.getBlockNumber().getBlockNumber();
+        String contract = Numeric.cleanHexPrefix(blockchainProperties.getContractAddress());
         int scanned=0;
         while(current.signum()>=0 && logs.size()<limit) {
             if(++scanned>10000) throw new IllegalStateException("事件查询超过10000区块，请使用离线索引查询历史");
@@ -553,7 +554,7 @@ public class TimeCoinChainService {
                 if(receipt.getStatus()!=0) continue;
                 for(org.fisco.bcos.sdk.v3.model.TransactionReceipt.Logs entry:receipt.getLogEntries()) {
                     int logIndex=index++;
-                    if(!blockchainProperties.getContractAddress().equalsIgnoreCase(entry.getAddress()) || entry.getTopics()==null || entry.getTopics().isEmpty()) continue;
+                    if(!contract.equalsIgnoreCase(Numeric.cleanHexPrefix(entry.getAddress())) || entry.getTopics()==null || entry.getTopics().isEmpty()) continue;
                     String topic=entry.getTopics().get(0);
                     if(!TOPIC_MINT.equalsIgnoreCase(topic)&&!TOPIC_TRANSFER.equalsIgnoreCase(topic)) continue;
                     Log event=new Log();event.setAddress(entry.getAddress());event.setTopics(entry.getTopics());event.setData(entry.getData());
