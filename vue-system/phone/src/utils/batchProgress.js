@@ -22,6 +22,6 @@ export function shouldStopPolling(attempt, maxAttempts = MAX_POLL_ATTEMPTS) {
 export function buildDoneMessage(done, failed) {
   const n = Number(failed || 0)
   const ok = Number(done || 0)
-  const message = `批量答谢完成：成功 ${ok} 人` + (n > 0 ? `，失败 ${n} 人` : '')
+  const message = `已受理 ${ok} 人` + (n > 0 ? `，未受理 ${n} 人` : '')
   return { failed: n, message, hasFailure: n > 0 }
 }

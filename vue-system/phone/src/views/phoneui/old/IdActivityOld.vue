@@ -243,7 +243,7 @@ export default {
             },
             // 卡片
             originalData: [],
-            pageSize: 100, // 志愿者名单一次拉全，便于批量答谢统计
+            pageSize: 200, // 与默认单批上限一致
             totalItems: 0, // 总条目数量
             currentPage: 1, // 当前页码
             tableData: [], // 表格数据
@@ -303,7 +303,7 @@ export default {
             return !Number.isNaN(end.getTime()) && end.getTime() <= Date.now();
         },
         pendingVolunteers() {
-            return (this.tableData || []).filter((row) => this.isVolunteerIncomplete(row));
+            return (this.tableData || []).filter((row) => Number(row.sign) === 1 && this.isVolunteerIncomplete(row));
         },
         signedInCount() {
             return (this.tableData || []).filter((row) => Number(row.sign) === 1).length;
@@ -404,7 +404,8 @@ export default {
             }
         },
         batchThankAll() {
-            const count = this.pendingVolunteers.length;
+            const userIds = this.pendingVolunteers.map(row => row.id);
+            const count = userIds.length;
             const reward = Number(this.form.volunteerReward || 0);
             const confirmText = reward > 0
                 ? `将为 ${count} 名志愿者各支付 ${reward} 时间币，合计 ${this.batchRewardTotal} 时间币，并从您的链上余额划转。是否确认？`
@@ -417,7 +418,7 @@ export default {
             }).then(() => {
                 this.batchLoading = true;
                 // N4：异步创建作业，立即返回 jobId；前端轮询进度，避免 180s 超时。
-                request.post('/users/old/status/batch/async', { id: this.id })
+                request.post('/users/old/status/batch/async', { id: this.id, userIds, reward })
                     .then((response) => {
                         if (response.code === 1 && response.data && response.data.jobId) {
                             this.$message.info('批量答谢已提交，正在后台处理…');
@@ -441,6 +442,11 @@ export default {
                 .then((response) => {
                     if (response.code === 1 && response.data) {
                         const d = response.data;
+                        if (d.state === 'REVIEW') {
+                            this.batchLoading = false;
+                            this.$message.warning('历史作业缺少确认名单，请核查结算记录。');
+                            return;
+                        }
                         if (isBatchDone(d.state)) {
                             this.batchLoading = false;
                             const { message, hasFailure } = buildDoneMessage(d.done, d.failed);

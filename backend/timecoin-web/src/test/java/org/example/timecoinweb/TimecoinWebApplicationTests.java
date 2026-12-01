@@ -43,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @AutoConfigureMockMvc
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:p0;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000",
+        "settlement.batch-job-initial-ms=3600000",
         "blockchain.enabled=false", "ai.chat.enabled=false", "app.upload.image-dir=./target/test-images"
         , "security.jwt-secret=test-only-secret-for-p0-regression-32-bytes", "settlement.retry-ms=0", "settlement.mq-enabled=false", "app.redis-enabled=false"
 })
@@ -943,6 +944,31 @@ class TimecoinWebApplicationTests {
             blockchain.setBatchRewardMaxVolunteers(original);
         }
     }
+
+    @Test
+    void batchWorkerUsesConfirmedRosterAndCountsAcceptedOrdersOnly() throws Exception {
+        mockChain(new AtomicBoolean(true), false);
+        jdbc.update("update activity set date=DATEADD('DAY',-1,CURRENT_DATE),volunteer_reward=10");
+        jdbc.update("update `user` set coin_balance=20 where id=2");
+        jdbc.update("insert into activity_volunteer(activity_id,volunteer_id,sign,status) values(1,10,1,0),(1,11,1,0)");
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> batchService.submit(2,1,List.of(10),10));
+        String job = batchService.submit(2,1,List.of(10,11),10);
+        assertEquals(job, batchService.submit(2,1,List.of(10,11),10));
+        assertEquals(0, jdbc.queryForObject("select count(*) from settlement_order", Integer.class));
+        jdbc.update("update activity_volunteer set sign=0 where volunteer_id=11");
+        jdbc.update("insert into activity_volunteer(activity_id,volunteer_id,sign,status) values(1,12,1,0)");
+        batchService.dispatch();
+        batchService.dispatch();
+        var progress = batchService.progress(2,job);
+        assertEquals("DONE", progress.get("state"));
+        assertEquals(1, progress.get("done"));
+        assertEquals(1, progress.get("failed"));
+        assertEquals(List.of("10"), jdbc.queryForList("select to_user from settlement_order",String.class));
+        assertEquals("PENDING", jdbc.queryForObject("select state from settlement_order",String.class));
+    }
+
+    @Autowired org.example.timecoinweb.service.BatchRewardService batchService;
 
     @Test
     void batchRewardEnforcesTotalCapAndBalancePrecheck() {

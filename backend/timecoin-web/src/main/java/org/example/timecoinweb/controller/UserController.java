@@ -274,12 +274,14 @@ public class UserController {
 
     /** N4：异步批量答谢——立即返回 jobId，前端按 jobId 轮询进度，避免 180s 超时。 */
     @PostMapping("/old/status/batch/async")
-    public Result batchAsync(@RequestBody Activity activity, @RequestHeader("token") String token) {
-        if (activity == null || activity.getId() == null) return Result.error("活动 ID 不能为空");
+    public Result batchAsync(@RequestBody BatchRequest activity, @RequestHeader("token") String token) {
+        if (activity == null || activity.id() == null) return Result.error("活动 ID 不能为空");
         Integer userId = (Integer) JwtUtils.parseJWT(token).get("id");
-        String jobId = batchRewardService.submit(userId, activity.getId());
+        String jobId = batchRewardService.submit(userId, activity.id(), activity.userIds(), activity.reward());
         return Result.success(Map.of("jobId", jobId));
     }
+
+    public record BatchRequest(Integer id, List<Integer> userIds, Integer reward) {}
 
     /** N4：异步批量答谢进度（仅作业 owner 可见）。 */
     @GetMapping("/old/status/batch/{jobId}/progress")

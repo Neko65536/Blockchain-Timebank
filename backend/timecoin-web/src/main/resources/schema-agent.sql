@@ -88,6 +88,19 @@ CREATE TABLE IF NOT EXISTS batch_reward_job (
  INDEX ix_batch_job_owner(owner_id,created_at)
 );
 
+-- 已确认的收款人和金额与作业同事务存储，工作进程按明细恢复。
+CREATE TABLE IF NOT EXISTS batch_reward_item (
+ job_id VARCHAR(36) NOT NULL,
+ user_id INT NOT NULL,
+ reward INT NOT NULL,
+ state VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+ settlement_id VARCHAR(36),
+ reason TEXT,
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(job_id,user_id),
+ INDEX ix_batch_reward_pending(state,created_at,job_id,user_id)
+);
+
 -- N6 运维告警：卡单巡检/对账不一致落表，供人工工单消费；同一 (kind,ref) 未恢复只保留一条。
 CREATE TABLE IF NOT EXISTS ops_alert (
  id VARCHAR(36) PRIMARY KEY,

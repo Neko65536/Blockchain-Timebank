@@ -29,19 +29,19 @@ describe('批量答谢轮询纯逻辑', () => {
     const r = buildDoneMessage(5, 0)
     expect(r.failed).toBe(0)
     expect(r.hasFailure).toBe(false)
-    expect(r.message).toBe('批量答谢完成：成功 5 人')
+    expect(r.message).toBe('已受理 5 人')
   })
 
   it('buildDoneMessage 有失败时附带失败数', () => {
     const r = buildDoneMessage(5, 2)
     expect(r.failed).toBe(2)
     expect(r.hasFailure).toBe(true)
-    expect(r.message).toBe('批量答谢完成：成功 5 人，失败 2 人')
+    expect(r.message).toBe('已受理 5 人，未受理 2 人')
   })
 
   it('buildDoneMessage 兼容后端返回 string/null', () => {
     expect(buildDoneMessage('5', '2').failed).toBe(2)
-    expect(buildDoneMessage(null, null).message).toBe('批量答谢完成：成功 0 人')
+    expect(buildDoneMessage(null, null).message).toBe('已受理 0 人')
     expect(buildDoneMessage(undefined, undefined).hasFailure).toBe(false)
   })
 })
