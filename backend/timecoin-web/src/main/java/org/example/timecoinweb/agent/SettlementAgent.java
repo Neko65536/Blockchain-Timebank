@@ -43,8 +43,8 @@ public class SettlementAgent {
         if (key == null || !key.matches("[a-zA-Z0-9:_-]{8,100}")) throw new IllegalArgumentException("缺少有效幂等键");
         if (activityId < 1) throw new IllegalArgumentException("活动编号不合法");
         String hash = Hash.sha3String("settle:" + activityId);
-        var prior = jdbc.queryForList("select id from agent_settlement where owner_id=? and request_key=?", actor, key);
-        if (!prior.isEmpty()) return get(actor, (String) prior.get(0).get("id"));
+        var prior = existing(actor, key, hash);
+        if (prior != null) return prior;
 
         // 服务端预取事实快照，模型无法编造；工具闭包只返回这些只读结论。
         Activity activity = activities.selectByActId(activityId);
@@ -58,8 +58,11 @@ public class SettlementAgent {
         Long balance = jdbc.queryForObject("select coin_balance from `user` where id=?", Long.class, actor);
         var candidates = jdbc.queryForList("select v.user_id as userId, av.sign, av.status, av.reward_paid as rewardPaid "
                 + "from activity_volunteer av join volunteer v on v.id=av.volunteer_id where av.activity_id=? order by v.user_id", activityId);
-        long signedPending = candidates.stream().filter(r -> ((Number) r.get("sign")).intValue() == 1
-                && ((Number) r.get("status")).intValue() != 1).count();
+        var recipients = candidates.stream()
+                .filter(r -> r.get("sign") instanceof Number sign && sign.intValue() == 1)
+                .filter(r -> !(r.get("status") instanceof Number status) || status.intValue() != 1)
+                .map(r -> ((Number) r.get("userId")).intValue()).toList();
+        long signedPending = recipients.size();
         long totalCost = signedPending * reward;
         int maxVolunteers = chain.getBatchRewardMaxVolunteers();
         BigInteger cap = chain.getBatchRewardTotalCap();
@@ -120,6 +123,7 @@ public class SettlementAgent {
         authoritative.put("activityId", activityId);
         authoritative.put("rewardPerVolunteer", reward);
         authoritative.put("signedPending", signedPending);
+        authoritative.put("recipientIds", recipients);
         authoritative.put("totalCost", totalCost);
         authoritative.put("balance", balance == null ? 0 : balance);
         authoritative.put("ended", ended);
@@ -131,14 +135,22 @@ public class SettlementAgent {
 
         return new TransactionTemplate(manager).execute(tx -> {
             jdbc.queryForObject("select id from `user` where id=? for update", Integer.class, actor);
-            var duplicate = jdbc.queryForList("select id from agent_settlement where owner_id=? and request_key=?", actor, key);
-            if (!duplicate.isEmpty()) return get(actor, (String) duplicate.get(0).get("id"));
+            var duplicate = existing(actor, key, hash);
+            if (duplicate != null) return duplicate;
             String id = runId;
             jdbc.update("insert into agent_settlement(id,owner_id,request_key,input_hash,activity_id,state,proposal) values(?,?,?,?,?,?,?)",
                     id, actor, key, hash, activityId, "PREPARED", encode(authoritative));
             audit.audit(id, actor, "SETTLEMENT_PRECHECK", "只读预检，未发放时间币");
             return get(actor, id);
         });
+    }
+
+    private Map<String,Object> existing(int actor, String key, String hash) {
+        var rows = jdbc.queryForList("select id,input_hash from agent_settlement where owner_id=? and request_key=?", actor, key);
+        if (rows.isEmpty()) return null;
+        if (!hash.equals(rows.getFirst().get("input_hash")))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "同一请求编号不能用于其他活动");
+        return get(actor, (String) rows.getFirst().get("id"));
     }
 
     public Map<String, Object> get(int actor, String id) {

@@ -31,7 +31,7 @@ class SettlementAgentTests {
     final UserMapper users = mock(UserMapper.class);
     final VolMapper vols = mock(VolMapper.class);
     final SettlementService settlements = mock(SettlementService.class);
-    final UserService userService = mock(UserService.class);
+    final BatchRewardService batches = mock(BatchRewardService.class);
     JdbcTemplate jdbc; SettlementAgent agent; SettlementConfirmation confirmation; BlockchainProperties chain;
 
     @BeforeEach void setup() throws Exception {
@@ -45,7 +45,7 @@ class SettlementAgentTests {
         jdbc.execute("create table settlement_order(id varchar(36), activity_id int, state varchar(16))");
         jdbc.update("insert into `user` values(1,1,1000),(2,1,0),(3,2,0)");
         jdbc.update("insert into volunteer values(10,3)");
-        jdbc.update("insert into activity_volunteer values(100,10,1,0,0)");
+        jdbc.update("insert into activity_volunteer values(100,10,1,null,0)");
 
         chain = new BlockchainProperties();
         chain.setBatchRewardMaxVolunteers(200);
@@ -54,7 +54,7 @@ class SettlementAgentTests {
                 mock(ActivityDraftValidator.class), new DataSourceTransactionManager(ds), chain, null);
         agent = new SettlementAgent(jdbc, json, new AgentRuntime(model, json, jdbc), activities, olds, users,
                 vols, settlements, chain, audit, new DataSourceTransactionManager(ds));
-        confirmation = new SettlementConfirmation(agent, jdbc, userService, audit, new DataSourceTransactionManager(ds));
+        confirmation = new SettlementConfirmation(agent, jdbc, batches, audit, new DataSourceTransactionManager(ds));
 
         when(olds.selectOldId(1)).thenReturn(7);
         when(users.selectById(anyInt())).thenAnswer(i -> {
@@ -83,7 +83,8 @@ class SettlementAgentTests {
         assertEquals(5L, proposal.path("totalCost").asLong());
         assertEquals(1000L, proposal.path("balance").asLong());
         assertEquals(true, proposal.path("eligible").asBoolean());
-        verifyNoInteractions(userService);                 // 预检不发放
+        assertEquals(List.of(3), json.convertValue(proposal.path("recipientIds"), List.class));
+        verifyNoInteractions(batches);
         assertEquals(1, jdbc.queryForObject("select count(*) from agent_audit where task_id=? and tool='SETTLEMENT_PRECHECK'",
                 Integer.class, view.get("id")));
     }
@@ -91,6 +92,9 @@ class SettlementAgentTests {
     @Test void prepareIsIdempotentAndRejectsForeignActivity() throws Exception {
         var first = agent.prepare(1, "settle-key-002", 100);
         assertEquals(first.get("id"), agent.prepare(1, "settle-key-002", 100).get("id"));
+        var conflict = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> agent.prepare(1, "settle-key-002", 101));
+        assertEquals(409, conflict.getStatusCode().value());
         assertThrows(Exception.class, () -> agent.prepare(2, "settle-key-003", 100));     // 非老人
         when(activities.selectByActId(101)).thenReturn(activity(101, 99));
         assertThrows(Exception.class, () -> agent.prepare(1, "settle-key-004", 101));     // 非本人活动
@@ -101,18 +105,18 @@ class SettlementAgentTests {
         String id = (String) view.get("id");
         int revision = ((Number) view.get("revision")).intValue();
         assertThrows(Exception.class, () -> confirmation.confirm(1, id, revision, false));
-        when(userService.batchCompleteVolunteers(1, 100)).thenReturn(Map.of("successCount", 1));
-        confirmation.confirm(1, id, revision, true);
-        verify(userService, times(1)).batchCompleteVolunteers(1, 100);
+        when(batches.submit(1, 100, List.of(3), 5)).thenReturn("job-1");
+        assertEquals(Map.of("jobId", "job-1"), confirmation.confirm(1, id, revision, true));
         assertEquals("CONFIRMED", jdbc.queryForObject("select state from agent_settlement where id=?", String.class, id));
-        confirmation.confirm(1, id, revision, true);                                     // 终态幂等
-        verify(userService, times(1)).batchCompleteVolunteers(1, 100);
+        var replay = json.valueToTree(confirmation.confirm(1, id, revision, true));
+        assertEquals("job-1", replay.path("jobId").asText());
+        verify(batches).submit(1, 100, List.of(3), 5);
     }
 
     @Test void confirmRefusesStaleRevision() throws Exception {
         var view = agent.prepare(1, "settle-key-006", 100);
         assertThrows(Exception.class, () -> confirmation.confirm(1, (String) view.get("id"), 99, true));
-        verifyNoInteractions(userService);
+        verifyNoInteractions(batches);
     }
 
     @Test void ineligibleProposalCannotBeConfirmed() throws Exception {
@@ -122,7 +126,7 @@ class SettlementAgentTests {
         tools.jackson.databind.JsonNode proposal = (tools.jackson.databind.JsonNode) view.get("proposal");
         assertEquals(false, proposal.path("eligible").asBoolean());
         assertThrows(Exception.class, () -> confirmation.confirm(1, (String) view.get("id"), 0, true));
-        verifyNoInteractions(userService);
+        verifyNoInteractions(batches);
     }
 
     /** 按脚本依次调用四个 inspect 工具，最后 complete(note)。 */

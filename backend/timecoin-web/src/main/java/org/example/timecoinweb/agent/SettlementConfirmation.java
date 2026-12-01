@@ -1,7 +1,7 @@
 package org.example.timecoinweb.agent;
 
 import lombok.RequiredArgsConstructor;
-import org.example.timecoinweb.service.UserService;
+import org.example.timecoinweb.service.BatchRewardService;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -12,13 +12,13 @@ import tools.jackson.databind.JsonNode;
 
 import java.util.Map;
 
-/** 结算答谢的真实发放只在显式人工确认后调用既有批量答谢链路；不是模型可调用的工具。 */
+/** 老人确认预检提案后创建批量答谢作业，逐笔发放进度由结算链路记录。 */
 @Service
 @RequiredArgsConstructor
 public class SettlementConfirmation {
     private final SettlementAgent agent;
     private final JdbcTemplate jdbc;
-    private final UserService users;
+    private final BatchRewardService batches;
     private final PublishAgent audit;
     private final PlatformTransactionManager manager;
 
@@ -37,11 +37,15 @@ public class SettlementConfirmation {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "提案状态不允许发放");
 
             JsonNode proposal = agent.read((String) row.get("proposal"));
-            // 发放前再次核对乐观锁下的服务端事实，防止预检后活动/人数变化。
             if (!proposal.path("eligible").asBoolean(false))
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "预检未通过：活动未结束、无已签到志愿者或预算/余额不满足，不能发放");
             int activityId = proposal.path("activityId").intValue();
-            Object result = users.batchCompleteVolunteers(actor, activityId);
+            if (!proposal.path("recipientIds").isArray())
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "此提案缺少确认名单，请重新预检");
+            var recipients = new java.util.ArrayList<Integer>();
+            proposal.path("recipientIds").forEach(value -> recipients.add(value.intValue()));
+            String job = batches.submit(actor, activityId, recipients, proposal.path("rewardPerVolunteer").intValue());
+            var result = Map.of("jobId", job);
             jdbc.update("update agent_settlement set state='CONFIRMED',result_json=? where id=?", agent.encode(result), id);
             audit.audit(id, actor, "HUMAN_CONFIRM_SETTLEMENT", "老人确认答谢；结果以逐笔结算状态为准");
             return result;

@@ -49,7 +49,13 @@ public class BatchRewardService {
         var active = jdbc.queryForList("select j.job_id from batch_reward_job j where owner_id=? and activity_id=? "
                 + "and state in ('QUEUED','RUNNING') and exists (select 1 from batch_reward_item i where i.job_id=j.job_id) limit 1",
                 String.class, ownerId, activityId);
-        if (!active.isEmpty()) return active.getFirst();
+        if (!active.isEmpty()) {
+            String id = active.getFirst();
+            var items = jdbc.queryForList("select user_id,reward from batch_reward_item where job_id=?",id);
+            var existingUsers = items.stream().map(item -> ((Number)item.get("user_id")).intValue()).toList();
+            requireConfirmation(confirmedUsers, confirmedReward, existingUsers, ((Number)items.getFirst().get("reward")).intValue());
+            return id;
+        }
 
         List<Integer> pending = volMapper.selectUsers(activityId).stream()
                 .filter(v -> Short.valueOf((short) 1).equals(v.getSign()) && !Short.valueOf((short) 1).equals(v.getStatus()))
@@ -59,9 +65,7 @@ public class BatchRewardService {
         if (max > 0 && pending.size() > max)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "待答谢人数超过单次上限 " + max);
         int reward = activity.getVolunteerReward() == null ? 0 : activity.getVolunteerReward();
-        if ((confirmedReward != null && confirmedReward != reward) || (confirmedUsers != null
-                && (confirmedUsers.size() != pending.size() || !new java.util.HashSet<>(confirmedUsers).containsAll(pending))))
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "待答谢名单或金额已变化，请刷新后重新确认");
+        requireConfirmation(confirmedUsers, confirmedReward, pending, reward);
         long totalCost = (long) reward * pending.size();
         BigInteger cap = props.getBatchRewardTotalCap();
         if (cap != null && cap.signum() > 0 && BigInteger.valueOf(totalCost).compareTo(cap) > 0)
@@ -76,6 +80,12 @@ public class BatchRewardService {
         jdbc.batchUpdate("insert into batch_reward_item(job_id,user_id,reward) values(?,?,?)",
                 pending, 100, (ps, user) -> { ps.setString(1,id); ps.setInt(2,user); ps.setInt(3,reward); });
         return id;
+    }
+
+    private void requireConfirmation(List<Integer> confirmedUsers, Integer confirmedReward, List<Integer> pending, int reward) {
+        if ((confirmedReward != null && confirmedReward != reward) || (confirmedUsers != null
+                && (confirmedUsers.size() != pending.size() || !new java.util.HashSet<>(confirmedUsers).containsAll(pending))))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "待答谢名单或金额已变化，请刷新后重新确认");
     }
 
     /** 每笔仅创建本地结算单，链上交易仍由结算Outbox消费。 */
