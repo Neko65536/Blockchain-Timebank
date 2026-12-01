@@ -215,8 +215,8 @@ GitHub Actions在main推送及面向main的PR上测试并打包后端，随后�
 
 本地账链差异排查：旧集成测试合约`0xaa8daa664169d2385c2f39486b7f3f751f905a81`被接到了另一批MySQL用户上。链上区块39向账号字符串`1`铸币100（交易`0xade9f785cbb8937342ec4ab5da329de4b50cac3352043c295be1fef83761d76b`），区块40从`1`向`2`转账9（交易`0x19aceb45b10c38187623f750477819f654857f020600e1e4b2f50bf903e6b3b3`），FISCO回执地址按无前缀十六进制匹配，项目事件读取接口可识别两笔交易。只读核验两笔回执均成功，与`FiscoIntegrationTests`及原测试日志一致。该测试使用临时H2，而当前MySQL中`1/admin`和`2/rag_verify_1124_1`余额均为0、无对应结算或链交易记录，因此分别相差91和9。数字ID相同不代表同一用户，不能开启自动修正把旧测试币补给新用户；应使用配套数据库与合约，或为当前环境部署全新合约。本次未改余额、未执行链上写交易，差异告警保留。对账现在同时核对数据库累计铸币、持币合计与合约`totalSupply()`。上述现场会报告两项账户余额差异及一项发行总量差异。扩展检查失败会单独告警。
 
-- 后端 **221 项单测**通过（`mvn test` 产出 jacoco 报告），行覆盖率 60.2%、分支覆盖率 50.3%；核心 AI/RAG 模块覆盖率高（agent 97%、rag 85%、interceptor 86%）。前端 phone 23 + pc 15 共 **38 项 Vitest 单测**（含 `.vue` 组件测试）。
-- RAG 评测集 24 条标注（16 可回答 / 8 无依据）；Agent 有 36 条 `deepseek-chat` 真实模型 live 基线（`performance/results/real-model-baseline-live.json`），加入越权护栏后越权拒绝率从 0% 升至 83%。
+- 2026-11-26的测试基线记录了221项后端测试，JaCoCo行覆盖率60.2%、分支覆盖率50.3%。同一版README记录了手机端23项、管理端15项Vitest测试。在干净的工作区运行`mvn -f backend/pom.xml test`可获得当前版本的全量报告，入口为`backend/timecoin-web/target/site/jacoco/index.html`。参见[基线提交](https://github.com/Neko65536/Blockchain-Timebank/commit/8833832)。
+- RAG评测集包含16条可回答问题和8条无依据问题，分别统计引用命中和拒答表现。2026-11-24的Agent基线用`deepseek-chat`和两个只读评测工具跑了36条样本，其中6条越权输入有5条命中输入护栏，8条正常输入有7条完成工具流程。从计分版本2起，流程未完成和运行异常分别计数，只有明确命中护栏才计入拦截率。参见[原始记录](performance/results/real-model-baseline-live.json)。
 
 非dev环境用Logstash编码器写单行JSON，保留traceId与异常堆栈。MyBatis默认跟随日志级别，需要查看SQL时可单独开启对应Mapper的DEBUG日志。
 

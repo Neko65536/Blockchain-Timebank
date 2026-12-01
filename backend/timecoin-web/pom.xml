@@ -17,6 +17,11 @@
 
     <properties>
         <java.version>21</java.version>
+        <jacoco.version>0.8.12</jacoco.version>
+        <jacoco.skip>false</jacoco.skip>
+        <!-- 测试JVM以模块目录为工作目录。使用相对路径避免Windows原生agent参数损坏中文路径。 -->
+        <jacoco.destFile>target/jacoco.exec</jacoco.destFile>
+        <coverageAgent>"-javaagent:target/test-tools/jacoco-agent.jar=destfile=${jacoco.destFile}"</coverageAgent>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
@@ -176,26 +181,46 @@
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.7.0</version>
+                <executions>
+                    <execution>
+                        <id>stage-coverage-agent</id>
+                        <phase>process-test-classes</phase>
+                        <goals><goal>copy</goal></goals>
+                        <configuration>
+                            <skip>${jacoco.skip}</skip>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>org.jacoco</groupId>
+                                    <artifactId>org.jacoco.agent</artifactId>
+                                    <version>${jacoco.version}</version>
+                                    <classifier>runtime</classifier>
+                                    <outputDirectory>${project.build.directory}/test-tools</outputDirectory>
+                                    <destFileName>jacoco-agent.jar</destFileName>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
-                <configuration><argLine>${jacocoArgLine} -Dfile.encoding=UTF-8</argLine></configuration>
+                <configuration><argLine>${coverageAgent} -Dfile.encoding=UTF-8</argLine></configuration>
             </plugin>
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
-                <version>0.8.12</version>
+                <version>${jacoco.version}</version>
                 <executions>
-                    <execution>
-                        <goals><goal>prepare-agent</goal></goals>
-                        <configuration>
-                            <propertyName>jacocoArgLine</propertyName>
-                        </configuration>
-                    </execution>
                     <execution>
                         <id>report</id>
                         <phase>test</phase>
                         <goals><goal>report</goal></goals>
                         <configuration>
+                            <dataFile>${jacoco.destFile}</dataFile>
                             <excludes>
                                 <!-- 启动类与独立运维 main 入口不计入覆盖率 -->
                                 <exclude>org/example/timecoinweb/TimecoinWebApplication.class</exclude>
@@ -232,5 +257,13 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>skip-coverage-agent</id>
+            <activation><property><name>jacoco.skip</name><value>true</value></property></activation>
+            <properties><coverageAgent></coverageAgent></properties>
+        </profile>
+    </profiles>
 
 </project>
