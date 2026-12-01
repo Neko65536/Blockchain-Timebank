@@ -8,36 +8,32 @@
 | 组件 | 版本 | 说明 |
 |------|------|------|
 | JDK | 21（`<22`） | Maven enforcer 强制 `[21,22)`；可用 `JAVA_HOME` 指定 |
-| Maven | 3.9.11 | 用仓库自带 `.mvn/wrapper` 或系统 Maven |
+| Maven | 3.9.x | 使用系统Maven，运行`mvn -v`确认JDK21 |
 | MySQL | 8.0+ | 3306；表由 `schema-mysql.sql` 等自动初始化 |
 | Redis | 6+ | 6379；限流/缓存用 |
 | RabbitMQ | 3.12+ | 5672；Outbox 唤醒用 |
-| Node | 18+ | 仅前端需要 |
-| Hardhat | 本地 | 可选：无链时用 `application-dev.properties`（`blockchain.enabled=false`）|
+| Node | 20 | 前端CI使用的版本 |
+| 区块链 | 可选 | FISCO使用独立signer，本地Ethereum开发可使用Hardhat |
 
 设置环境变量（演示用，密钥不要入库）：
 
 ```bash
 export JAVA_HOME=/path/to/jdk-21
 export PATH="$JAVA_HOME/bin:$PATH"
+export JWT_SECRET="$(openssl rand -base64 32)"
 # 链与 AI 均为可选
 export BLOCKCHAIN_ENABLED=false          # 无链演示设 false
-export AI_CHAT_API_KEY=                   # 留空则用本地替身
+# dev的RAG默认做本地检索和摘录，ReAct Agent需要另配模型端点、名称及密钥。
 ```
 
 ## 2. 一键编译与测试
 
 ```bash
-cd backend
-mvn -q install -DskipTests                 # 首次编译（约 210MB fat jar）
-mvn -q test                                # 全量测试；结果见各模块 target/surefire-reports
+# 从仓库根目录执行，产出可运行JAR
+mvn -f backend/pom.xml package -DskipTests
 ```
 
-Windows + WorkBuddy 环境若 `mvn` 脚本报 classworlds 找不到，用 JDK 直接调 Launcher（等价于系统 Maven）：
-
-```bash
-JAVA_HOME=/e/JDK/21 bash .workbuddy/mvnw21.sh -f backend/pom.xml test
-```
+需要同时执行测试时，去掉`-DskipTests`即可，结果位于各模块的`target/surefire-reports`。Windows前台启动命令见[项目README](../../README.md)。
 
 关键测试类（可单独跑，验证业务正确性而非仅"能启动"）：
 
@@ -57,30 +53,31 @@ JAVA_HOME=/e/JDK/21 bash .workbuddy/mvnw21.sh -f backend/pom.xml test
 无链模式（最快，验证业务/AI/RAG）：
 
 ```bash
-JAVA_HOME=/path/to/jdk-21 nohup java -jar \
-  backend/timecoin-web/target/timecoin-web-0.0.1-SNAPSHOT.jar \
-  --spring.profiles.active=dev > backend.log 2>&1 &
+bash scripts/dev/start.sh
+bash scripts/dev/stop.sh --status
+# 演示结束后执行
+bash scripts/dev/stop.sh
 ```
 
-看到日志出现 `Started TimecoinWebApplication` 即成功（约 8 秒）。默认端口 8080。
+启动脚本等待应用就绪，默认端口8080。它把进程编号和日志保存在`backend/timecoin-web/target/dev-run/`。
 
-带链模式：先起 MySQL/Redis/RabbitMQ/Hardhat，再启动后端（`blockchain.enabled=true` + 四个 J1 发行额度环境变量必填，否则启动失败——这是 fail-closed 设计）。
+带链模式需要MySQL、Redis、RabbitMQ和配套的节点及合约。FISCO使用`fisco`配置，节点、signer和四项发行额度的配置名见[k8s/fisco/runtime.env.example](../../k8s/fisco/runtime.env.example)。
 
 ## 4. 端到端 Mint 结算（带链时）
 
-1. 老人发布活动 → 管理员审核 → 志愿者报名 → 现场签到（J2 签到码）。
-2. 老人确认完成 → `settlement_order` 落库 → Outbox → RabbitMQ → 签名器 PREPARED → 广播 → 回执 CONFIRMED → 入账 SUCCEEDED。
-3. 对账：`ChainController` 的 `/administrator/chain/reconcile` 校验 DB 与链上余额一致、`settlementMismatches=0`、`supplyConservation=true`。
+1. 管理员为测试账户提交发币请求。治理模式下完成多签审批后，原结算单进入Outbox。
+2. 消费者复用原业务键签名并广播。按原结算编号核对`SUCCEEDED`状态、交易哈希和入账流水。
+3. 管理员以`POST /administrator/chain/reconcile?autoFix=false`核对余额、`settlementMismatchCount`和`supplyConservation.balanced`，并查看事件索引已核对到的区块。
 
-**nonce 排障**：若结算卡在 PREPARED 且链返回 `Nonce too high`，多为 Hardhat 重启后 nonce 归零、MySQL 残留旧 `chain_submission` 把 nonce 顶高。处理：备份后清空 `chain_submission`/`settlement_outbox` 并重置测试余额，重跑结算。这是环境脏数据，不是代码缺陷。
+**nonce排障**。若Hardhat重置后出现`Nonce too high`，先按原交易哈希核对链、合约和签名账户，恢复配套的链与数据库。需要从头演示时使用隔离的新测试库和新合约，保留原凭据供核对。
 
 ## 5. 现场演示脚本（可选）
 
-`start-project.sh` / `stop-project.sh` 存放于 `.workbuddy/`（WorkBuddy 工作区数据，被 gitignore，不入库）。如需在本机一键起停五服务，参考其中的实现：逐服务端口探测 + 幂等跳过 + 日志落 `.workbuddy/logs/`。脚本内 `ROOT` 需按本机路径调整。
+从仓库根目录执行`bash scripts/dev/start.sh --build`可一次完成打包和后台启动。`--tests`会在打包时执行测试。手机端和管理端分别在自己的目录使用`npm ci`和`npm run serve`启动。
 
 ## 6. 措辞红线（演示时不要夸大）
 
-- 向量检索是**内存实现**，不是 Milvus/pgvector/ANN。
+- 向量检索默认使用内存余弦检索，配置`rag.index=milvus`后使用Milvus。演示时应说明实际运行的后端。
 - 三个 Agent 是 **AgentScope ReAct 有界循环 + 人在环中**，不是通用多 Agent 平台。
 - 签名是**独立 signer 进程**，不是云 KMS/HSM。
 - J1 额度默认值在 `application.properties` 为空串，带链时须显式配置。

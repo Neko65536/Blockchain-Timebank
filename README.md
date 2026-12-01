@@ -27,9 +27,9 @@ Java 后端项目，主线是**异步结算可靠性**：以 Outbox + 幂等 + �
 | 组件 | 说明 |
 |------|------|
 | JDK | **21**（enforcer 限制 `[21,22)`） |
-| Node.js | 16+ / 18+（前端与 Hardhat） |
+| Node.js | 前端CI使用Node.js 20和npm |
 | MySQL | 默认使用 MySQL；本地无 MySQL 时可启用 `dev` profile 使用 H2 文件库并关闭链 |
-| Maven | 项目自带 `tools/apache-maven-3.9.6/` |
+| Maven | 使用系统Maven 3.9.x，`mvn -v`应显示JDK21 |
 
 ---
 
@@ -37,20 +37,20 @@ Java 后端项目，主线是**异步结算可靠性**：以 Outbox + 幂等 + �
 
 ### 1. 后端（必须先做）
 
-启动前**必须设置 `JWT_SECRET`**（至少 32 字节，可用 `[Convert]::ToBase64String([RandomNumberGenerator]::GetBytes(32))` 生成）；未配置则启动失败。首次构建从根目录安装本项目模块依赖：
+在仓库根目录打开PowerShell。下列命令打包后端，用H2文件库启动本地演示，关闭链与MQ。JWT签名密钥至少32字节，已设置的密钥会继续使用。
 
 ```powershell
-mvn -f backend/pom.xml install -DskipTests
-```
-
-本地快速体验（H2 文件库、关闭链与 MQ）：
-
-```powershell
+if (-not $env:JWT_SECRET) {
+  $secretBytes = New-Object byte[] 32
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($secretBytes)
+  $env:JWT_SECRET = [Convert]::ToBase64String($secretBytes)
+}
+mvn -f backend/pom.xml package -DskipTests
 cd backend\timecoin-web
-..\..\tools\apache-maven-3.9.6\bin\mvn.cmd spring-boot:run '-Dspring-boot.run.profiles=dev'
+java -jar target/timecoin-web-0.0.1-SNAPSHOT.jar --spring.profiles.active=dev
 ```
 
-使用 MySQL + 中间件（默认配置）：确保 MySQL 运行、设置 `DB_PASSWORD` 后直接 `mvn spring-boot:run`；首次启动自动执行 `schema-*.sql` 初始化，含演示管理员 `admin/123456`。
+前台运行时按Ctrl+C关闭。Linux或WSL可在配置`JWT_SECRET`后使用`bash scripts/dev/start.sh --build`后台启动，用`bash scripts/dev/stop.sh`关闭同一工作区的后端。使用默认配置时先启动MySQL、Redis、RabbitMQ并设置`DB_PASSWORD`，然后省略`--spring.profiles.active=dev`运行同一JAR。
 
 成功标志：日志出现 `Tomcat started on port(s): 8080` 与 `Started TimecoinWebApplication`。API 根地址：**http://localhost:8080**。
 
@@ -58,7 +58,7 @@ cd backend\timecoin-web
 
 ```powershell
 cd vue-system\pc
-npm install
+npm ci
 npm run serve
 ```
 
@@ -68,15 +68,16 @@ npm run serve
 
 ```powershell
 cd vue-system\phone
-npm install
+npm ci
+$env:VUE_APP_API_BASE_URL = '/api'
 npm run serve
 ```
 
-本机访问终端提示地址（常见 **http://localhost:7001/**）。真机访问需把 `src/utils/request.js` 的 `baseURL` 从 `localhost` 改为电脑局域网 IP（如 `http://192.168.1.100:8080`）。
+本机访问**http://localhost:7001/**，同一局域网的手机访问电脑IP的7001端口。开发服务器会将`/api`请求转发到电脑的8080端口。
 
 ### 4. 区块链合约（可选）
 
-`dev` 模式可不启动链；付费答谢、转账、发币需连接真实节点。默认链配置指向本机 Hardhat：
+默认链后端是FISCO，连接现有联盟链时使用`fisco`配置并接入独立signer。四节点和签名服务的部署入口分别在[deploy/fisco](deploy/fisco/)和[k8s/fisco](k8s/fisco/)。本地`dev`配置关闭链，也可显式开启Ethereum模式联调Hardhat。
 
 ```powershell
 cd TimeCoinSystem
@@ -91,7 +92,7 @@ cd TimeCoinSystem
 npx hardhat deploy --network localhost
 ```
 
-部署后把 `blockchain.contract-address` 更新为新地址。FISCO 联盟链方式见 `deploy/fisco/` 与 `k8s/fisco/`。
+部署后把`blockchain.contract-address`更新为新地址，并让后端的治理开关与所部署的合约匹配。
 
 ---
 
