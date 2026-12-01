@@ -149,7 +149,7 @@ class ReliabilityTests {
         assertEquals(0, index.sync()); // 区块0和1为空，游标也应推进。
         assertThrows(DuplicateKeyException.class, index::sync);
         assertTrue(index.query(10).isEmpty());
-        assertEquals(2, index.sync());
+        assertEquals(new ChainEventIndexService.IndexedBatch(2, 3, 2), index.syncBatch().orElseThrow());
         assertEquals(List.of("TRANSFER", "MINT"), index.query(10).stream().map(e -> e.get("eventType")).toList());
         assertEquals(0, index.sync());
         var page = index.historyPage("1", 1, 1);

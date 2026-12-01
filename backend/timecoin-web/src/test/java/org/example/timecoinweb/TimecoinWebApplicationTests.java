@@ -1081,6 +1081,7 @@ class TimecoinWebApplicationTests {
 
     // ===== J11：对账维度扩展 =====
     @Autowired org.example.timecoinweb.service.CoinBalanceLedgerService ledgerService;
+    @Autowired org.example.timecoinweb.service.IndexedLedgerAudit indexedAudit;
 
     @Test
     @org.springframework.transaction.annotation.Transactional
@@ -1115,6 +1116,9 @@ class TimecoinWebApplicationTests {
         assertEquals(10L, indexed.indexedThroughBlock());
         assertEquals(1, indexed.awaitingLedger());
         assertEquals(List.of("external", "unlinked"), indexed.examples().stream()
+                .map(org.example.timecoinweb.service.IndexedLedgerAudit.Issue::txHash).toList());
+        var batch = indexedAudit.checkBatch(new org.example.timecoinweb.service.ChainEventIndexService.IndexedBatch(10, 10, 2));
+        assertEquals(List.of("unlinked"), batch.examples().stream()
                 .map(org.example.timecoinweb.service.IndexedLedgerAudit.Issue::txHash).toList());
         assertEquals(2, summary.get("settlementMismatchCount"));
         assertTrue(((List<?>) summary.get("settlementMismatches")).contains(

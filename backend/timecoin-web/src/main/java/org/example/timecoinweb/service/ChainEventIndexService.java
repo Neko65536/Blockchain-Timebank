@@ -9,6 +9,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -25,21 +26,27 @@ public class ChainEventIndexService {
         return props.contractScope();
     }
 
-    /** RPC在事务外。游标和整批事件一起提交，竞争同一区间的其他实例跳过本批。 */
+    public record IndexedBatch(long firstBlock, long lastBlock, int eventCount) {}
+
     public int sync() throws Exception {
-        if (!props.isEnabled() || !chain.isChainReady()) return 0;
+        return syncBatch().map(IndexedBatch::eventCount).orElse(0);
+    }
+
+    /** 仅提交游标和事件的实例返回本次覆盖区间，RPC位于事务外。 */
+    public Optional<IndexedBatch> syncBatch() throws Exception {
+        if (!props.isEnabled() || !chain.isChainReady()) return Optional.empty();
         if (batchBlocks < 1 || batchBlocks > 10000) throw new IllegalArgumentException("事件同步批次须为1到10000个区块");
         String scope = scope();
         jdbc.update("insert into chain_index_progress(scope_id,next_block) values(?,0) "
                 + "on duplicate key update scope_id=values(scope_id)", scope);
         long first = jdbc.queryForObject("select next_block from chain_index_progress where scope_id=?", Long.class, scope);
         long last = Math.min(chain.indexableBlock().longValueExact(), first + batchBlocks - 1);
-        if (last < first) return 0;
+        if (last < first) return Optional.empty();
         var events = chain.eventsInBlocks(first, last);
         return transactions.execute(status -> {
             int moved = jdbc.update("update chain_index_progress set next_block=? where scope_id=? and next_block=?",
                     last + 1, scope, first);
-            if (moved == 0) return 0;
+            if (moved == 0) return Optional.empty();
             jdbc.batchUpdate("insert into chain_index_event(scope_id,block_number,log_index,tx_hash,event_type,event_time,amount,parties,from_user,to_user)"
                             + " values(?,?,?,?,?,?,?,?,?,?)", events, 256, (ps, event) -> {
                         ps.setString(1, scope);
@@ -53,7 +60,7 @@ public class ChainEventIndexService {
                         ps.setString(9, (String) event.get("fromUser"));
                         ps.setString(10, (String) event.get("toUser"));
                     });
-            return events.size();
+            return Optional.of(new IndexedBatch(first, last, events.size()));
         });
     }
 

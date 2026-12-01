@@ -46,12 +46,20 @@ public class IndexedLedgerAudit {
         Long next = jdbc.queryForObject("select coalesce(max(next_block),0) from chain_index_progress where scope_id=:scope",
                 Map.of("scope", scope), Long.class);
         if (next == 0) return new Result("WAITING_FOR_INDEX", null, 0, 0, List.of());
+        return checkRange(scope, 0, next);
+    }
 
+    @Transactional(readOnly = true)
+    public Result checkBatch(ChainEventIndexService.IndexedBatch batch) {
+        return checkRange(properties.contractScope(), batch.firstBlock(), batch.lastBlock() + 1);
+    }
+
+    private Result checkRange(String scope, long first, long next) {
         var examples = new ArrayList<Issue>();
         int mismatches = 0;
         long awaiting = 0;
         Timestamp cutoff = Timestamp.from(Instant.now().minus(stuckMinutes, ChronoUnit.MINUTES));
-        long block = -1;
+        long block = first;
         int ordinal = -1;
         while (true) {
             var events = jdbc.query("select block_number,log_index,tx_hash,event_type,from_user,to_user,amount "
