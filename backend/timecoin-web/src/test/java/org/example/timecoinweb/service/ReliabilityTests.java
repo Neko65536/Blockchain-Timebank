@@ -70,6 +70,27 @@ class ReliabilityTests {
     }
 
     @Test
+    void stuckScanFindsBroadcastTransactionsAcrossPagesAndResolvesTerminalReceipts() {
+        new ResourceDatabasePopulator(new ClassPathResource("schema-chain-submission.sql")).execute(jdbc.getDataSource());
+        jdbc.update("""
+                insert into chain_submission(request_key,scope_key,payload_hash,tx_hash,raw_tx,state,created_at)
+                select concat('req',x),'scope','payload',concat('hash',x),'raw',
+                       case when x=1 then 'PREPARED' else 'SUBMITTED' end,dateadd('HOUR',-1,current_timestamp)
+                from system_range(1,101) as numbers(x)
+                """);
+        var task = new org.example.timecoinweb.schedule.StuckSubmissionTask(
+                new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc),
+                new OpsAlertService(jdbc), new org.example.timecoinweb.config.ShardRouting(jdbc));
+        ReflectionTestUtils.setField(task, "stuckMinutes", 30L);
+        task.scan();
+        assertEquals(101, jdbc.queryForObject("select count(*) from ops_alert where resolved=0", Integer.class));
+        jdbc.update("update chain_submission set state='CONFIRMED' where tx_hash='hash1'");
+        jdbc.update("update chain_submission set state='FAILED' where tx_hash='hash99'");
+        task.scan();
+        assertEquals(List.of("hash1", "hash99"), jdbc.queryForList("select ref from ops_alert where resolved=1 order by ref", String.class));
+    }
+
+    @Test
     void concurrentAlertsCreateOnceAndReopenResolvedRow() throws Exception {
         int writers = 8;
         var barrier = new CyclicBarrier(writers);
