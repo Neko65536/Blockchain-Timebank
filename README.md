@@ -216,6 +216,8 @@ sequenceDiagram
 
 非dev环境用Logstash编码器写单行JSON，保留traceId与异常堆栈。MyBatis默认跟随日志级别，需要查看SQL时可单独开启对应Mapper的DEBUG日志。
 
+K8s后端通过Actuator的liveness判断进程存活，通过readinessState与数据库连接决定是否接收流量。数据库暂时不可用时，Pod会退出就绪状态，保留进程以便恢复。
+
 ### 关键设计取舍
 
 | 问题 | 当前实现 |

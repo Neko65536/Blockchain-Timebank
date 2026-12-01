@@ -12,6 +12,8 @@ data:
   AI_RAG_ANSWER_MODE: extractive
   APP_UPLOAD_IMAGE_DIR: /app/data/image
   JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=65 -Dfile.encoding=UTF-8'
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: 'true'
+  MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -51,9 +53,9 @@ spec:
           ports: [{containerPort: 8080}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {cpu: '2', memory: 1Gi}}
-          startupProbe: {tcpSocket: {port: 8080}, periodSeconds: 5, failureThreshold: 36}
-          readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 5}
-          livenessProbe: {tcpSocket: {port: 8080}, periodSeconds: 10}
+          startupProbe: {httpGet: {path: /actuator/health/liveness, port: 8080}, periodSeconds: 5, failureThreshold: 36}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: 8080}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: 8080}, periodSeconds: 10}
           volumeMounts: [{name: uploads, mountPath: /app/data}, {name: tmp, mountPath: /tmp}, {name: logs, mountPath: /app/log}, {name: home, mountPath: /home/timebank}]
       volumes:
         - {name: uploads, persistentVolumeClaim: {claimName: backend-uploads}}
