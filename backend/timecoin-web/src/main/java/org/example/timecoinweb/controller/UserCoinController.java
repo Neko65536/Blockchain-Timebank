@@ -25,6 +25,8 @@ public class UserCoinController {
 
     @Autowired
     private TimeCoinChainService timeCoinChainService;
+    @Autowired
+    private org.example.timecoinweb.service.ChainEventIndexService eventIndex;
 
     @Autowired
     private RegisterMapper registerMapper;
@@ -111,7 +113,8 @@ public class UserCoinController {
             String userId = String.valueOf(id);
 
             int safeLimit = Math.max(1, Math.min(limit, 200));
-            List<Map<String, Object>> history = timeCoinChainService.listUserMintTransferEvents(userId, safeLimit);
+            List<Map<String, Object>> history = eventIndex.enabled() ? eventIndex.history(userId, safeLimit, 0)
+                    : timeCoinChainService.listUserMintTransferEvents(userId, safeLimit);
 
             return Result.success(history);
         } catch (Exception e) {
@@ -130,7 +133,8 @@ public class UserCoinController {
             String userId = String.valueOf(id);
 
             int safePageSize = Math.max(5, Math.min(pageSize, 100));
-            Map<String, Object> history = timeCoinChainService.listUserMintTransferEventsPaged(userId, page, safePageSize);
+            Map<String, Object> history = eventIndex.enabled() ? eventIndex.historyPage(userId, page, safePageSize)
+                    : timeCoinChainService.listUserMintTransferEventsPaged(userId, Math.max(1, page), safePageSize);
 
             return Result.success(history);
         } catch (Exception e) {

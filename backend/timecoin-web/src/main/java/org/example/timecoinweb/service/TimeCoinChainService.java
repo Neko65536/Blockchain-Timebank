@@ -332,31 +332,42 @@ public class TimeCoinChainService {
         if (limit <= 0) {
             return Collections.emptyList();
         }
+        return readEvents(BigInteger.ZERO, latestBlock(), limit);
+    }
+
+    public BigInteger latestBlock() throws Exception {
+        requireReady();
+        if (blockchainProperties.isFisco()) return fiscoProvider.getObject().getBlockNumber().getBlockNumber();
+        var response = web3jProvider.getObject().ethBlockNumber().send();
+        if (response.hasError()) throw new IllegalStateException(response.getError().getMessage());
+        return response.getBlockNumber();
+    }
+
+    public BigInteger indexableBlock() throws Exception {
+        if (blockchainProperties.isFisco()) return latestBlock();
+        var response = web3jProvider.getObject().ethGetBlockByNumber(DefaultBlockParameter.valueOf("finalized"), false).send();
+        if (response.hasError() || response.getBlock() == null) throw new IllegalStateException("以太坊节点未返回已最终确认的区块");
+        return response.getBlock().getNumber();
+    }
+
+    /** 索引器按完整区块读取，不按事件数截断。 */
+    public List<Map<String, Object>> eventsInBlocks(long first, long last) throws Exception {
+        return readEvents(BigInteger.valueOf(first), BigInteger.valueOf(last), Integer.MAX_VALUE);
+    }
+
+    private List<Map<String, Object>> readEvents(BigInteger first, BigInteger last, int limit) throws Exception {
         Web3j web3j = web3jProvider.getIfAvailable();
-        String contract = blockchainProperties.getContractAddress();
         List<Log> logs = new ArrayList<>();
         Map<BigInteger, Long> blockTsCache = new HashMap<>();
-        if(blockchainProperties.isFisco()) {
-            loadFiscoLogs(limit,logs,blockTsCache);
+        if (blockchainProperties.isFisco()) {
+            loadFiscoLogs(first, last, limit, logs, blockTsCache);
         } else {
-        EthFilter filter = new EthFilter(
-                DefaultBlockParameterName.EARLIEST,
-                DefaultBlockParameterName.LATEST,
-                contract);
-        filter.addOptionalTopics(TOPIC_MINT, TOPIC_TRANSFER);
-
-        EthLog ethLog = web3j.ethGetLogs(filter).send();
-        if (ethLog.hasError()) {
-            throw new IllegalStateException("eth_getLogs 失败: " + ethLog.getError().getMessage());
-        }
-        List<EthLog.LogResult> raw = ethLog.getLogs();
-        if (raw == null || raw.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        for (EthLog.LogResult<?> lr : raw) {
-            logs.add((Log) lr.get());
-        }
+            EthFilter filter = new EthFilter(DefaultBlockParameter.valueOf(first), DefaultBlockParameter.valueOf(last),
+                    blockchainProperties.getContractAddress());
+            filter.addOptionalTopics(TOPIC_MINT, TOPIC_TRANSFER);
+            EthLog ethLog = web3j.ethGetLogs(filter).send();
+            if (ethLog.hasError()) throw new IllegalStateException("eth_getLogs失败: " + ethLog.getError().getMessage());
+            for (EthLog.LogResult<?> entry : ethLog.getLogs()) logs.add((Log) entry.get());
         }
         logs.sort(Comparator
                 .comparing(Log::getBlockNumber, Comparator.nullsFirst(Comparator.naturalOrder()))
@@ -373,6 +384,7 @@ public class TimeCoinChainService {
         for (Log lg : logs) {
             Map<String, Object> row = new HashMap<>();
             row.put("txHash", lg.getTransactionHash());
+            row.put("logIndex", lg.getLogIndex().intValueExact());
             row.put("blockNumber", lg.getBlockNumber() != null ? lg.getBlockNumber().toString() : "");
             String topic0 = lg.getTopics() != null && !lg.getTopics().isEmpty()
                     ? lg.getTopics().get(0) : "";
@@ -416,6 +428,7 @@ public class TimeCoinChainService {
                     String to = decoded.get(0).getValue().toString();
                     BigInteger amt = (BigInteger) decoded.get(1).getValue();
                     row.put("type", "MINT");
+                    row.put("toUser", to);
                     row.put("amount", amt.toString());
                     row.put("parties", "平台 → 用户 " + to);
                 } else if (TOPIC_TRANSFER.equalsIgnoreCase(topic0)) {
@@ -427,6 +440,8 @@ public class TimeCoinChainService {
                     String to = decoded.get(1).getValue().toString();
                     BigInteger amt = (BigInteger) decoded.get(2).getValue();
                     row.put("type", "TRANSFER");
+                    row.put("fromUser", from);
+                    row.put("toUser", to);
                     row.put("amount", amt.toString());
                     row.put("parties", "用户 " + from + " → 用户 " + to);
                 } else {
@@ -537,12 +552,12 @@ public class TimeCoinChainService {
     }
 
     /** 从最新区块回扫；演示查询有明确上限，不能伪装成完整历史索引。 */
-    private void loadFiscoLogs(int limit,List<Log> logs,Map<BigInteger,Long> timestamps) {
+    private void loadFiscoLogs(BigInteger first, BigInteger current, int limit,List<Log> logs,Map<BigInteger,Long> timestamps) {
         org.fisco.bcos.sdk.v3.client.Client client=fiscoProvider.getObject();
-        BigInteger current=client.getBlockNumber().getBlockNumber();
+
         String contract = Numeric.cleanHexPrefix(blockchainProperties.getContractAddress());
         int scanned=0;
-        while(current.signum()>=0 && logs.size()<limit) {
+        while(current.compareTo(first)>=0 && logs.size()<limit) {
             if(++scanned>10000) throw new IllegalStateException("事件查询超过10000区块，请使用离线索引查询历史");
             org.fisco.bcos.sdk.v3.client.protocol.response.BcosBlock.Block block=client.getBlockByNumber(current,false,true).getBlock();
             if(block==null) throw new IllegalStateException("FISCO区块查询失败");

@@ -52,27 +52,26 @@ INSERT INTO agreement_version(version,title,content_hash,active)
         '0x0000000000000000000000000000000000000000000000000000000000000001',1
  WHERE NOT EXISTS (SELECT 1 FROM agreement_version WHERE version='v1');
 
--- N5 链上事件离线索引：后台增量同步，用户查询只读索引，避免 eth_getLogs 创世扫描打穿节点。
-CREATE TABLE IF NOT EXISTS chain_event_index (
+-- 旧索引未记录合约，且游标不能证明此前的区块已扫描。新索引按链/合约独立重放。
+CREATE TABLE IF NOT EXISTS chain_index_progress (
+ scope_id VARCHAR(66) PRIMARY KEY,
+ next_block BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chain_index_event (
+ scope_id VARCHAR(66) NOT NULL,
+ block_number BIGINT NOT NULL,
+ log_index INT NOT NULL,
  tx_hash VARCHAR(66) NOT NULL,
- log_index VARCHAR(32) NOT NULL DEFAULT '0',
  event_type VARCHAR(16) NOT NULL,
- block_number VARCHAR(32),
  event_time VARCHAR(32),
- amount VARCHAR(64),
+ amount VARCHAR(78),
  parties VARCHAR(255),
- created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
- PRIMARY KEY (tx_hash,log_index)
+ from_user VARCHAR(64),
+ to_user VARCHAR(64),
+ INDEX ix_event_from(scope_id,from_user,block_number,log_index),
+ INDEX ix_event_to(scope_id,to_user,block_number,log_index),
+ PRIMARY KEY (scope_id,block_number,log_index)
 );
-CREATE TABLE IF NOT EXISTS chain_event_cursor (
- backend VARCHAR(16) PRIMARY KEY,
- last_block VARCHAR(32) NOT NULL DEFAULT '0',
- updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-INSERT INTO chain_event_cursor(backend,last_block) SELECT 'ethereum','0'
- WHERE NOT EXISTS (SELECT 1 FROM chain_event_cursor WHERE backend='ethereum');
-INSERT INTO chain_event_cursor(backend,last_block) SELECT 'fisco','0'
- WHERE NOT EXISTS (SELECT 1 FROM chain_event_cursor WHERE backend='fisco');
 
 -- N4 批量答谢异步作业：API 只创建作业并返回 jobId，后台逐笔结算，前端轮询进度避免 180s 超时。
 CREATE TABLE IF NOT EXISTS batch_reward_job (

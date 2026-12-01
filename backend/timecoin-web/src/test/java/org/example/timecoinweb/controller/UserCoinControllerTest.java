@@ -46,6 +46,7 @@ class UserCoinControllerTest {
         passwordService = mock(PasswordService.class);
         settlements = mock(SettlementService.class);
         ReflectionTestUtils.setField(controller, "timeCoinChainService", timeCoinChainService);
+        ReflectionTestUtils.setField(controller, "eventIndex", mock(org.example.timecoinweb.service.ChainEventIndexService.class));
         ReflectionTestUtils.setField(controller, "registerMapper", registerMapper);
         ReflectionTestUtils.setField(controller, "passwordService", passwordService);
         ReflectionTestUtils.setField(controller, "settlements", settlements);

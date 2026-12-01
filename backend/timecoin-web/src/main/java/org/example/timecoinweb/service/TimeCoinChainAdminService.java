@@ -27,6 +27,7 @@ public class TimeCoinChainAdminService {
     private final UserMapper userMapper;
     private final ChainAccountMirrorMapper chainAccountMirrorMapper;
     private final BlockchainProperties blockchainProperties;
+    private final ChainEventIndexService eventIndex;
 
     public Map<String, Object> overview(int eventLimit) {
         Map<String, Object> out = new HashMap<>();
@@ -110,7 +111,7 @@ public class TimeCoinChainAdminService {
 
         List<Map<String, Object>> events;
         try {
-            events = timeCoinChainService.listMintTransferEvents(eventLimit);
+            events = eventIndex.enabled() ? eventIndex.recent(eventLimit) : timeCoinChainService.listMintTransferEvents(eventLimit);
         } catch (Exception e) {
             log.warn("listMintTransferEvents 失败", e);
             events = new ArrayList<>();

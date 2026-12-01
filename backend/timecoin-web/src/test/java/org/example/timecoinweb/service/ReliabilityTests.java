@@ -7,11 +7,20 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.dao.DuplicateKeyException;
+import java.math.BigInteger;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.ArrayList;
 import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** P1 专项：N6 运维告警幂等/恢复、N5 事件索引幂等、N7 默认后端为 fisco。 */
 class ReliabilityTests {
@@ -86,16 +95,34 @@ class ReliabilityTests {
     }
 
     @Test
-    void n5EventIndexUpsertIsIdempotent() {
-        for (int i = 0; i < 2; i++) {
-            jdbc.update("insert ignore into chain_event_index(tx_hash,log_index,event_type,block_number,amount) "
-                    + "values(?,?,?,?,?)", "0xtx1", "0", "Mint", "5", "10");
-        }
-        assertEquals(1, jdbc.queryForObject("select count(*) from chain_event_index where tx_hash='0xtx1'", Integer.class));
-        // 不同 logIndex 视为不同事件
-        jdbc.update("insert ignore into chain_event_index(tx_hash,log_index,event_type,block_number,amount) "
-                + "values(?,?,?,?,?)", "0xtx1", "1", "Transfer", "5", "10");
-        assertEquals(2, jdbc.queryForObject("select count(*) from chain_event_index where tx_hash='0xtx1'", Integer.class));
+    void eventIndexAdvancesAcrossEmptyBlocksAndRetriesWholeFailedBatch() throws Exception {
+        var props = new BlockchainProperties();
+        props.setEnabled(true);
+        props.setContractAddress("0x01");
+        var chain = mock(TimeCoinChainService.class);
+        var index = new ChainEventIndexService(jdbc, chain, props, new TransactionTemplate(
+                new DataSourceTransactionManager(jdbc.getDataSource())));
+        ReflectionTestUtils.setField(index, "batchBlocks", 2);
+        when(chain.isChainReady()).thenReturn(true);
+        when(chain.indexableBlock()).thenReturn(BigInteger.valueOf(3));
+        var mint = Map.<String,Object>of("txHash","hash","type","MINT","blockNumber","3","logIndex",0,"amount","5","toUser","1");
+        var transfer = Map.<String,Object>of("txHash","hash","type","TRANSFER","blockNumber","3","logIndex",1,"amount","2","fromUser","1","toUser","2");
+        when(chain.eventsInBlocks(2,3))
+                .thenReturn(List.of(mint,mint)).thenReturn(List.of(mint,transfer));
+
+        assertEquals(0, index.sync()); // 区块0和1为空，游标也应推进。
+        assertThrows(DuplicateKeyException.class, index::sync);
+        assertTrue(index.query(10).isEmpty());
+        assertEquals(2, index.sync());
+        assertEquals(List.of("TRANSFER", "MINT"), index.query(10).stream().map(e -> e.get("eventType")).toList());
+        assertEquals(0, index.sync());
+        var page = index.historyPage("1", 1, 1);
+        assertEquals(2L, page.get("total"));
+        assertEquals("OUT", index.history("1", 1, 0).getFirst().get("direction"));
+        assertEquals("平台", index.history("1", 1, 1).getFirst().get("counterparty"));
+        assertEquals(0L, index.historyPage("11", 1, 10).get("total"));
+        props.setContractAddress("0x02");
+        assertTrue(index.query(10).isEmpty());
     }
 
     @Test

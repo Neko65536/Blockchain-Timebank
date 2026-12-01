@@ -15,7 +15,8 @@
       />
 
       <div class="history-list" v-loading="loading">
-        <el-empty v-if="!loading && total === 0" description="暂无转账记录" />
+        <p v-if="indexedThroughBlock !== null && indexedThroughBlock >= 0">记录已同步至区块{{ indexedThroughBlock }}</p>
+        <el-empty v-if="!loading && total === 0" :description="indexedThroughBlock === -1 ? '正在同步交易记录' : '暂无转账记录'" />
         
         <div v-else>
           <div class="history-item" v-for="(item, index) in history" :key="index">
@@ -87,6 +88,7 @@
         loading: false,
         history: [],
         total: 0,
+        indexedThroughBlock: null,
         page: 1,
         pageSize: 10,
         totalPages: 1,
@@ -107,6 +109,7 @@
           .then(([historyRes, coinRes]) => {
             if (historyRes.code === 1 && historyRes.data) {
               this.history = historyRes.data.rows || [];
+              this.indexedThroughBlock = historyRes.data.indexedThroughBlock ?? null;
               this.total = historyRes.data.total || 0;
               this.page = historyRes.data.page || 1;
               this.pageSize = historyRes.data.pageSize || 10;

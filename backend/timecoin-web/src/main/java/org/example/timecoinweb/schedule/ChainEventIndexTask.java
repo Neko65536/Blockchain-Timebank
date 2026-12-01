@@ -17,8 +17,8 @@ public class ChainEventIndexTask {
     private final ChainEventIndexService index;
     private final BlockchainProperties props;
 
-    @Scheduled(fixedDelayString = "${blockchain.event-index-ms:300000}", initialDelayString = "${blockchain.event-index-ms:300000}")
-    public void sync() {
+    @Scheduled(fixedDelayString = "${blockchain.event-index-ms:300000}", initialDelayString = "${blockchain.event-index-initial-ms:10000}")
+    public void sync() throws Exception {
         if (!props.isEventIndexEnabled()) return;
         int added = index.sync();
         if (added > 0) log.info("链上事件索引新增 {} 条", added);
