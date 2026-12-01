@@ -51,7 +51,8 @@ public class CompensationController {
      * J5：创建违约追讨记录（答谢后服务未履约时由管理员发起）。
      */
     @PostMapping
-    public Result create(@RequestBody Map<String, Object> request) {
+    public Result create(@RequestBody Map<String, Object> request,
+                         @RequestHeader(value = "Idempotency-Key", required = false) String requestId) {
         try {
             int activityId = ((Number) request.get("activityId")).intValue();
             int volunteerTableId = ((Number) request.get("volunteerTableId")).intValue();
@@ -59,7 +60,7 @@ public class CompensationController {
                     : ((Number) request.get("volunteerUserId")).intValue();
             int elderUserId = ((Number) request.get("elderUserId")).intValue();
             int amount = ((Number) request.get("amount")).intValue();
-            var record = compensationService.create(activityId, volunteerTableId, volunteerUserId, elderUserId, amount);
+            var record = compensationService.create(activityId, volunteerTableId, volunteerUserId, elderUserId, amount, requestId);
             return Result.success(record);
         } catch (Exception e) {
             log.warn("创建追讨记录失败", e);

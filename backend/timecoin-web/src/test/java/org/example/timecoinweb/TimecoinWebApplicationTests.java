@@ -72,6 +72,7 @@ class TimecoinWebApplicationTests {
     @BeforeEach
     void fixtures() {
         jdbc.update("delete from mint_quota_admission");
+        jdbc.update("delete from compensation_request");
         jdbc.update("delete from agent_audit");
         jdbc.update("delete from agent_task");
         jdbc.update("delete from agent_review");
@@ -1015,9 +1016,19 @@ class TimecoinWebApplicationTests {
     // ===== J5：补偿追讨闭环 =====
     @Autowired org.example.timecoinweb.service.CompensationService compensationService;
 
+    private void paidRewardForCompensation() {
+        jdbc.update("insert into chain_tx_log(tx_type,from_account,to_account,amount,tx_hash,biz_type,biz_ref) "
+                + "values('TRANSFER','2','10',10,'tx-paid','VOLUNTEER_REWARD','activity:1,vol:10')");
+    }
+
     @Test
     void compensationCreateAndWriteOffIsIdempotent() {
+        assertThrows(IllegalStateException.class, () -> compensationService.create(1, 10, 10, 2, 10));
+        paidRewardForCompensation();
+        assertThrows(IllegalArgumentException.class, () -> compensationService.create(1, 10, 11, 2, 10));
         var record = compensationService.create(1, 10, 10, 2, 10);
+        assertEquals(record.getId(), compensationService.create(1, 10, null, 2, 10).getId());
+        assertThrows(IllegalArgumentException.class, () -> compensationService.create(1, 10, 10, 2, 1));
         assertEquals(0, record.getStatus().intValue());
         // 平台核销 action=2
         assertEquals(2, compensationService.process(record.getId(), (short) 2));
@@ -1029,11 +1040,16 @@ class TimecoinWebApplicationTests {
 
     @Test
     void compensationRecoveryRequiresChainAndKeepsPendingOnFailure() {
+        paidRewardForCompensation();
         var record = compensationService.create(1, 10, 10, 2, 10);
         blockchain.setEnabled(false);
         // 链未启用时追讨失败，记录保持待追讨
         assertThrows(IllegalStateException.class, () -> compensationService.process(record.getId(), (short) 1));
         assertEquals(0, jdbc.queryForObject("select status from compensation_record where id=?", Integer.class, record.getId()));
+        String key = org.web3j.crypto.Hash.sha3String("business:COMPENSATION:compensation:" + record.getId());
+        jdbc.update("insert into chain_submission(request_key,scope_key,payload_hash,tx_hash,raw_tx,state) "
+                + "values(?,'scope','payload','tx-recovery','raw','SUBMITTED')", key);
+        assertThrows(IllegalStateException.class, () -> compensationService.process(record.getId(), (short) 2));
         jdbc.update("delete from compensation_record where id=?", record.getId());
     }
 

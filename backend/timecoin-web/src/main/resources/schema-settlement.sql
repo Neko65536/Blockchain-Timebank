@@ -1,4 +1,8 @@
 -- 结算与outbox在同一业务事务提交。金额、收付款人和业务编号提交后不可修改。
+CREATE TABLE IF NOT EXISTS compensation_request (
+  request_key VARCHAR(66) PRIMARY KEY,
+  record_id INT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS settlement_order (
   id VARCHAR(36) PRIMARY KEY,
   request_key VARCHAR(66) NOT NULL UNIQUE,

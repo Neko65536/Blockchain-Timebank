@@ -1,3 +1,4 @@
+CREATE INDEX IF NOT EXISTS ix_chain_tx_business ON chain_tx_log (biz_type, biz_ref);
 CREATE INDEX IF NOT EXISTS ix_settlement_owner ON settlement_order (owner_id, created_at);
 CREATE INDEX IF NOT EXISTS ix_settlement_activity ON settlement_order (activity_id, volunteer_id, biz_type);
 CREATE INDEX IF NOT EXISTS ix_settlement_created ON settlement_order (created_at);

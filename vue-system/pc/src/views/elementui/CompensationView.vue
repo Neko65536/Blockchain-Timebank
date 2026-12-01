@@ -1,7 +1,7 @@
 <template>
   <div class="Box" v-loading="pageLoading">
     <el-alert
-      title="平台追讨记录：老人撤回时，平台已垫付退还老人时间币。管理员可在此管理追讨状态。"
+      title="追讨成功后，时间币从志愿者退回给原付款老人。平台核销会关闭记录。"
       type="info"
       show-icon
       :closable="false"
@@ -36,7 +36,7 @@
         <el-table-column prop="activityId" label="活动ID" width="90" />
         <el-table-column prop="volunteerTableId" label="志愿者表ID" width="110" />
         <el-table-column prop="elderUserId" label="老人用户ID" width="110" />
-        <el-table-column prop="amount" label="垫付金额" width="100">
+        <el-table-column prop="amount" label="追讨金额" width="100">
           <template slot-scope="scope">
             <span style="color: #f56c6c; font-weight: 600">
               {{ scope.row.amount }}
@@ -62,7 +62,7 @@
               style="width: 140px"
               @change="handleStatusChange(scope.row)"
             >
-              <el-option label="已追讨" :value="1"></el-option>
+              <el-option label="执行扣回" :value="1"></el-option>
               <el-option label="平台核销" :value="2"></el-option>
             </el-select>
             <span v-else style="color: #909399; font-size: 12px">—</span>
@@ -125,36 +125,26 @@ export default {
           this.pageLoading = false;
         });
     },
-    handleStatusChange(row) {
-      if (!row._tempStatus) return;
-      const statusText = row._tempStatus === 1 ? '已追讨' : '平台核销';
-      this.$confirm(`确定要将该记录标记为「${statusText}」吗？`, '提示', {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: 'warning',
-      })
-        .then(() => {
-          request
-            .post(`/administrator/compensation/process/${row.id}`, { status: row._tempStatus })
-            .then((res) => {
-              if (res.code === 1) {
-                this.$message.success('操作成功');
-                row.status = row._tempStatus;
-                row._tempStatus = undefined;
-              } else {
-                this.$message.error(res.msg || '操作失败');
-                row._tempStatus = undefined;
-              }
-            })
-            .catch((e) => {
-              console.error(e);
-              this.$message.error('请求失败');
-              row._tempStatus = undefined;
-            });
-        })
-        .catch(() => {
-          row._tempStatus = undefined;
-        });
+    async handleStatusChange(row) {
+      const action = row._tempStatus;
+      if (!action) return;
+      const prompt = action === 1
+        ? `确认从志愿者扣回${row.amount}枚时间币，退给老人账户${row.elderUserId}？`
+        : '确认核销这笔记录并停止追讨？';
+      try {
+        await this.$confirm(prompt, '确认处理追讨', { type: 'warning' });
+        const res = await request.post(`/administrator/compensation/process/${row.id}`, { action });
+        if (res.code !== 1) {
+          this.$message.error(res.msg || '操作失败');
+          return;
+        }
+        row.status = res.data.status;
+        this.$message.success(this.statusLabel(row.status));
+      } catch (error) {
+        if (error !== 'cancel' && error !== 'close') this.$message.error('请求失败，请刷新后核对处理结果');
+      } finally {
+        row._tempStatus = undefined;
+      }
     },
   },
 };
