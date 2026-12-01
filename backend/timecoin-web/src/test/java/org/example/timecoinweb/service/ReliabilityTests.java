@@ -56,6 +56,20 @@ class ReliabilityTests {
     }
 
     @Test
+    void reconciliationKeepsOneIncidentUntilACompleteCleanRun() {
+        var alerts = new OpsAlertService(jdbc);
+        alerts.recordReconciliation("contract-a", true, 2);
+        alerts.recordReconciliation("contract-a", true, 3);
+        assertEquals(1, alerts.openAlerts(10).size());
+        alerts.recordReconciliation("contract-a", false, 0);
+        assertEquals(2, alerts.openAlerts(10).size());
+        alerts.recordReconciliation("contract-b", true, 0);
+        assertEquals(2, alerts.openAlerts(10).size());
+        alerts.recordReconciliation("contract-a", true, 0);
+        assertTrue(alerts.openAlerts(10).isEmpty());
+    }
+
+    @Test
     void concurrentAlertsCreateOnceAndReopenResolvedRow() throws Exception {
         int writers = 8;
         var barrier = new CyclicBarrier(writers);

@@ -47,6 +47,12 @@ public class BlockchainProperties {
 
     public boolean isFisco() { return "fisco".equals(backend); }
 
+    /** 对账、余额快照与事件索引共用同一个链和合约标识。 */
+    public String contractScope() {
+        return org.web3j.crypto.Hash.sha3String(String.join(":", backend, expectedChainId, groupId,
+                contractAddress.toLowerCase(java.util.Locale.ROOT)));
+    }
+
     private String rpcUrl = "http://127.0.0.1:8545/";
 
     /** 部署后的 TimeCoin 合约地址（0x...），与 TimeCoinSystem/constants.js 或 hardhat-deploy 输出一致 */

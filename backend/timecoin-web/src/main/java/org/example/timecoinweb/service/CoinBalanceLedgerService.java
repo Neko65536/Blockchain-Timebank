@@ -43,6 +43,7 @@ public class CoinBalanceLedgerService {
     private final org.example.timecoinweb.config.ShardRouting routing;
     private final BalanceReadCache balanceReadCache;
     private final BalanceSnapshotStore snapshots;
+    private final OpsAlertService alerts;
 
     @Transactional(rollbackFor = Exception.class)
     public void recordMint(String userId, BigInteger amount, String txHash, String bizType, String bizRef) {
@@ -95,12 +96,14 @@ public class CoinBalanceLedgerService {
     public Map<String, Object> reconcileAll(boolean autoFix) {
         Map<String, Object> summary = new HashMap<>();
         List<Map<String, Object>> mismatches = new ArrayList<>();
+        List<Map<String, Object>> balanceErrors = new ArrayList<>();
         int totalChecked = 0;
         int fixedCount = 0;
         boolean chainReady = timeCoinChainService.isChainReady();
         summary.put("chainReady", chainReady);
 
         if (!chainReady) {
+            summary.put("complete", false);
             summary.put("reason", timeCoinChainService.getNotReadyReason());
             summary.put("totalChecked", 0);
             summary.put("mismatchCount", 0);
@@ -142,7 +145,7 @@ public class CoinBalanceLedgerService {
                 row.put("accountId", chainUserId);
                 row.put("username", user.getUsername());
                 row.put("error", e.getMessage());
-                mismatches.add(row);
+                balanceErrors.add(row);
             }
         }
 
@@ -179,13 +182,14 @@ public class CoinBalanceLedgerService {
                 row.put("accountId", platformId);
                 row.put("username", "平台账户");
                 row.put("error", e.getMessage());
-                mismatches.add(row);
+                balanceErrors.add(row);
             }
         }
 
         summary.put("totalChecked", totalChecked);
         snapshots.publish(new BalanceSnapshotStore.Snapshot(startedAt, LocalDateTime.now(), balances, platformId, platformBalance));
         summary.put("balanceMismatchCount", mismatches.size());
+        summary.put("balanceErrors", balanceErrors);
         summary.put("fixedCount", fixedCount);
         summary.put("mismatches", mismatches);
         summary.put("autoFix", autoFix);
@@ -202,10 +206,12 @@ public class CoinBalanceLedgerService {
         }
 
         summary.put("mismatchCount", mismatchCount);
+        boolean complete = balanceErrors.isEmpty() && !summary.containsKey("extendedReconcileError");
+        summary.put("complete", complete);
         persistReconcileLog(totalChecked, mismatchCount, fixedCount, true, summary);
         if (mismatchCount > 0) {
             log.warn("时间币对账发现 {} 项不一致，已修正 {} 个账户余额", mismatchCount, fixedCount);
-        } else if (!summary.containsKey("extendedReconcileError")) {
+        } else if (complete) {
             log.info("时间币余额对账完成，共检查 {} 个账户，全部一致", totalChecked);
         }
         return summary;
@@ -359,5 +365,8 @@ public class CoinBalanceLedgerService {
             logRow.setDetailJson("{\"serializeError\":\"" + e.getMessage() + "\"}");
         }
         chainReconcileLogMapper.insert(logRow);
+        if (blockchainProperties.isEnabled()) {
+            alerts.recordReconciliation(blockchainProperties.contractScope(), Boolean.TRUE.equals(summary.get("complete")), mismatchCount);
+        }
     }
 }

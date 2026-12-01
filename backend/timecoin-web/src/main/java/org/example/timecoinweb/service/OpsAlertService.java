@@ -31,6 +31,20 @@ public class OpsAlertService {
                 kind, ref);
     }
 
+    @org.springframework.transaction.annotation.Transactional
+    public void recordReconciliation(String scope, boolean complete, int mismatches) {
+        if (complete) {
+            resolve("RECONCILE_INCOMPLETE", scope);
+        } else {
+            raise("RECONCILE_INCOMPLETE", scope, "WARN", "对账未完成，详情见chain_reconcile_log");
+        }
+        if (mismatches > 0) {
+            raise("RECONCILE_MISMATCH", scope, "CRITICAL", "账链不一致，差异明细见chain_reconcile_log");
+        } else if (complete) {
+            resolve("RECONCILE_MISMATCH", scope);
+        }
+    }
+
     public List<java.util.Map<String, Object>> openAlerts(int limit) {
         return jdbc.queryForList("select kind,ref,severity,detail,created_at from ops_alert "
                 + "where resolved=0 order by created_at desc limit ?", limit);

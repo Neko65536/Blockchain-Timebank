@@ -4,12 +4,10 @@ import lombok.RequiredArgsConstructor;
 import org.example.timecoinweb.config.BlockchainProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.web3j.crypto.Hash;
 import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -25,20 +23,15 @@ public class BalanceSnapshotStore {
     private final ObjectMapper json;
     private final BlockchainProperties properties;
 
-    private String scope() {
-        return Hash.sha3String(String.join(":", properties.getBackend(), properties.getExpectedChainId(),
-                properties.getGroupId(), properties.getContractAddress().toLowerCase(Locale.ROOT)));
-    }
-
     public void publish(Snapshot snapshot) {
         jdbc.update("insert into chain_balance_snapshot(scope_id,started_at,snapshot_json) values(?,?,?) "
                         + "on duplicate key update snapshot_json=case when values(started_at)>started_at "
                         + "then values(snapshot_json) else snapshot_json end,started_at=greatest(started_at,values(started_at))",
-                scope(), Timestamp.valueOf(snapshot.startedAt()), json.writeValueAsString(snapshot));
+                properties.contractScope(), Timestamp.valueOf(snapshot.startedAt()), json.writeValueAsString(snapshot));
     }
 
     public Optional<Snapshot> latest() {
-        return jdbc.queryForList("select snapshot_json from chain_balance_snapshot where scope_id=?", String.class, scope())
+        return jdbc.queryForList("select snapshot_json from chain_balance_snapshot where scope_id=?", String.class, properties.contractScope())
                 .stream().findFirst().map(value -> json.readValue(value, Snapshot.class));
     }
 }

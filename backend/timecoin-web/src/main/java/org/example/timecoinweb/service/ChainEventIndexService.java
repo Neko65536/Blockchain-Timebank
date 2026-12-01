@@ -6,10 +6,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.web3j.crypto.Hash;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -24,8 +22,7 @@ public class ChainEventIndexService {
     private int batchBlocks;
 
     private String scope() {
-        return Hash.sha3String(String.join(":", props.getBackend(), props.getExpectedChainId(), props.getGroupId(),
-                props.getContractAddress().toLowerCase(Locale.ROOT)));
+        return props.contractScope();
     }
 
     /** RPC在事务外。游标和整批事件一起提交，竞争同一区间的其他实例跳过本批。 */
