@@ -53,6 +53,10 @@ public class ChainReconcileTask implements ApplicationRunner {
 
     /** N6：对账发现不一致时落运维告警（不自动改数据，等人工在维护窗口处置）。 */
     private void alertIfMismatch(Map<String, Object> summary) {
+        if (summary.containsKey("extendedReconcileError")) {
+            opsAlertService.raise("RECONCILE_INCOMPLETE", String.valueOf(summary.get("runTime")),
+                    "WARN", "扩展对账未完成，详情见chain_reconcile_log");
+        }
         Object count = summary.get("mismatchCount");
         int mismatches = count instanceof Number ? ((Number) count).intValue() : 0;
         if (mismatches > 0) {

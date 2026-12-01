@@ -203,6 +203,11 @@ public class TimeCoinChainService {
         return (BigInteger) decoded.get(0).getValue();
     }
 
+    public BigInteger totalSupply() throws Exception {
+        Function function = new Function("totalSupply", List.of(), List.of(new TypeReference<Uint256>() {}));
+        return (BigInteger) callView(function).getFirst().getValue();
+    }
+
     private void requireReady() {
         if (!isChainReady()) {
             throw new IllegalStateException(getNotReadyReason());

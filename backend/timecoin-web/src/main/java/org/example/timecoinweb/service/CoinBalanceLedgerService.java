@@ -178,25 +178,27 @@ public class CoinBalanceLedgerService {
         }
 
         summary.put("totalChecked", totalChecked);
-        summary.put("mismatchCount", mismatches.size());
+        summary.put("balanceMismatchCount", mismatches.size());
         summary.put("fixedCount", fixedCount);
         summary.put("mismatches", mismatches);
         summary.put("autoFix", autoFix);
         summary.put("runTime", LocalDateTime.now().toString());
 
         // J11：结算单↔链上交易双向对账 + 铸币总量守恒断言（只读，不自动改数据）
+        int mismatchCount = mismatches.size();
         try {
-            Map<String, Object> extended = reconcileSettlementsAndSupply();
-            summary.putAll(extended);
+            mismatchCount += reconcileSettlements(summary);
+            mismatchCount += reconcileSupply(summary);
         } catch (Exception e) {
             log.warn("扩展对账失败", e);
             summary.put("extendedReconcileError", e.getMessage());
         }
 
-        persistReconcileLog(totalChecked, mismatches.size(), fixedCount, true, summary);
-        if (!mismatches.isEmpty()) {
-            log.warn("时间币余额对账发现 {} 处不一致，已修正 {}", mismatches.size(), fixedCount);
-        } else {
+        summary.put("mismatchCount", mismatchCount);
+        persistReconcileLog(totalChecked, mismatchCount, fixedCount, true, summary);
+        if (mismatchCount > 0) {
+            log.warn("时间币对账发现 {} 项不一致，已修正 {} 个账户余额", mismatchCount, fixedCount);
+        } else if (!summary.containsKey("extendedReconcileError")) {
             log.info("时间币余额对账完成，共检查 {} 个账户，全部一致", totalChecked);
         }
         return summary;
@@ -207,8 +209,7 @@ public class CoinBalanceLedgerService {
      * - SUCCEEDED 的金额类结算单必须有 tx_hash 且链上凭据为 CONFIRMED
      * - 链上铸币累计（chain_tx_log MINT）应等于各账户余额之和（user + 账户镜像）
      */
-    private Map<String, Object> reconcileSettlementsAndSupply() {
-        Map<String, Object> result = new java.util.HashMap<>();
+    private int reconcileSettlements(Map<String, Object> result) {
         java.util.List<Map<String, Object>> settlementIssues = new java.util.ArrayList<>();
 
         // ① SUCCEEDED 结算单必须有已确认的链上凭据
@@ -228,8 +229,10 @@ public class CoinBalanceLedgerService {
         }
         result.put("settlementMismatches", settlementIssues);
         result.put("settlementMismatchCount", settlementIssues.size());
+        return settlementIssues.size();
+    }
 
-        // ② 铸币总量守恒：MINT 累计 - 扣回累计 == 各账户余额之和
+    private int reconcileSupply(Map<String, Object> result) throws Exception {
         Long minted = jdbc.queryForObject(
                 "select coalesce(sum(amount),0) from chain_tx_log where tx_type='MINT'", Long.class);
         Long userBalances = jdbc.queryForObject(
@@ -241,12 +244,12 @@ public class CoinBalanceLedgerService {
         Map<String, Object> conservation = new java.util.HashMap<>();
         conservation.put("totalMinted", issued);
         conservation.put("totalHeld", held);
-        conservation.put("balanced", issued == held);
+        BigInteger chainSupply = timeCoinChainService.totalSupply();
+        boolean balanced = issued == held && chainSupply.equals(BigInteger.valueOf(issued));
+        conservation.put("chainTotalSupply", chainSupply);
+        conservation.put("balanced", balanced);
         result.put("supplyConservation", conservation);
-        if (issued != held) {
-            log.warn("铸币守恒断言失败：累计发行 {} != 账户余额合计 {}", issued, held);
-        }
-        return result;
+        return balanced ? 0 : 1;
     }
 
     private boolean claimReceipt(String txHash) {

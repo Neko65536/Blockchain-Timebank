@@ -979,13 +979,17 @@ class TimecoinWebApplicationTests {
     @Test
     void reconcileIncludesSettlementAndSupplyDimensions() throws Exception {
         mockChain(new AtomicBoolean(true), false);
+        doReturn(List.of(new org.web3j.abi.datatypes.generated.Uint256(100))).when(chain).callView(any());
         Map<String, Object> summary = ledgerService.reconcileAll(false);
         assertTrue(summary.containsKey("settlementMismatches"), "应包含结算单对账维度");
         assertTrue(summary.containsKey("supplyConservation"), "应包含铸币守恒断言");
         Object supply = summary.get("supplyConservation");
         assertTrue(supply instanceof Map);
         assertTrue(((Map<?, ?>) supply).containsKey("totalMinted"));
-        assertTrue(((Map<?, ?>) supply).containsKey("balanced"));
+        assertEquals(BigInteger.valueOf(100), ((Map<?, ?>) supply).get("chainTotalSupply"));
+        assertEquals(false, ((Map<?, ?>) supply).get("balanced"));
+        assertEquals((int) summary.get("balanceMismatchCount") + (int) summary.get("settlementMismatchCount") + 1,
+                summary.get("mismatchCount"));
     }
 
     // ===== J8：余额读短 TTL 缓存 =====
