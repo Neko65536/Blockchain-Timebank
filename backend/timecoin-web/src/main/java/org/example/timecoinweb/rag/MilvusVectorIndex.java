@@ -2,7 +2,8 @@ package org.example.timecoinweb.rag;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
-import io.milvus.exception.MilvusException;
+import io.milvus.v2.service.index.request.ListIndexesReq;
+import io.milvus.v2.service.collection.request.GetLoadStateReq;
 import io.milvus.v2.client.ConnectConfig;
 import io.milvus.v2.client.MilvusClientV2;
 import io.milvus.v2.common.ConsistencyLevel;
@@ -14,7 +15,7 @@ import io.milvus.v2.service.collection.request.HasCollectionReq;
 import io.milvus.v2.service.collection.request.LoadCollectionReq;
 import io.milvus.v2.service.index.request.CreateIndexReq;
 import io.milvus.v2.service.vector.request.DeleteReq;
-import io.milvus.v2.service.vector.request.InsertReq;
+import io.milvus.v2.service.vector.request.UpsertReq;
 import io.milvus.v2.service.vector.request.SearchReq;
 import io.milvus.v2.service.vector.request.data.FloatVec;
 import io.milvus.v2.service.vector.response.SearchResp;
@@ -75,7 +76,7 @@ public class MilvusVectorIndex implements VectorIndex, VectorWriter {
                 .metricType(IndexParam.MetricType.COSINE)
                 .topK(topK)
                 .outputFields(List.of("id", "document_id", "title", "text", "ordinal", "audience"))
-                .consistencyLevel(ConsistencyLevel.BOUNDED);
+                .consistencyLevel(ConsistencyLevel.STRONG);
         if (filter != null) req.filter(filter);
         SearchResp resp = client.search(req.build());
         List<Hit> hits = new ArrayList<>();
@@ -93,7 +94,7 @@ public class MilvusVectorIndex implements VectorIndex, VectorWriter {
     public void upsert(String embeddingKey, String documentId, String title, int audience, List<Chunk> chunks) {
         String name = collection(embeddingKey);
         ensureCollection(name);
-        deleteDocument(embeddingKey, documentId);
+
         if (chunks.isEmpty()) return;
         List<JsonObject> rows = new ArrayList<>(chunks.size());
         for (Chunk c : chunks) {
@@ -107,7 +108,7 @@ public class MilvusVectorIndex implements VectorIndex, VectorWriter {
             row.add("vector", GSON.toJsonTree(toFloat(c.vector())));
             rows.add(row);
         }
-        client.insert(InsertReq.builder().collectionName(name).data(rows).build());
+        client.upsert(UpsertReq.builder().collectionName(name).data(rows).build());
     }
 
     @Override
@@ -121,24 +122,26 @@ public class MilvusVectorIndex implements VectorIndex, VectorWriter {
     /** 幂等建库：已存在则复用；并发首次访问由 ready 表 + synchronized 保证只建一次。 */
     private synchronized void ensureCollection(String name) {
         if (Boolean.TRUE.equals(ready.get(name))) return;
-        if (Boolean.TRUE.equals(client.hasCollection(HasCollectionReq.builder().collectionName(name).build()))) {
-            ready.put(name, Boolean.TRUE);
-            return;
+        if (!client.hasCollection(HasCollectionReq.builder().collectionName(name).build())) {
+            CreateCollectionReq.CollectionSchema schema = MilvusClientV2.CreateSchema();
+            schema.addField(AddFieldReq.builder().fieldName("id").dataType(DataType.VarChar).maxLength(64).isPrimaryKey(true).build());
+            schema.addField(AddFieldReq.builder().fieldName("document_id").dataType(DataType.VarChar).maxLength(64).build());
+            schema.addField(AddFieldReq.builder().fieldName("title").dataType(DataType.VarChar).maxLength(512).build());
+            schema.addField(AddFieldReq.builder().fieldName("text").dataType(DataType.VarChar).maxLength(16384).build());
+            schema.addField(AddFieldReq.builder().fieldName("ordinal").dataType(DataType.Int64).build());
+            schema.addField(AddFieldReq.builder().fieldName("audience").dataType(DataType.Int64).build());
+            schema.addField(AddFieldReq.builder().fieldName("vector").dataType(DataType.FloatVector).dimension(dimensions).build());
+            client.createCollection(CreateCollectionReq.builder().collectionName(name).collectionSchema(schema).build());
         }
-        CreateCollectionReq.CollectionSchema schema = MilvusClientV2.CreateSchema();
-        schema.addField(AddFieldReq.builder().fieldName("id").dataType(DataType.VarChar).maxLength(64).isPrimaryKey(true).build());
-        schema.addField(AddFieldReq.builder().fieldName("document_id").dataType(DataType.VarChar).maxLength(64).build());
-        schema.addField(AddFieldReq.builder().fieldName("title").dataType(DataType.VarChar).maxLength(512).build());
-        schema.addField(AddFieldReq.builder().fieldName("text").dataType(DataType.VarChar).maxLength(16384).build());
-        schema.addField(AddFieldReq.builder().fieldName("ordinal").dataType(DataType.Int64).build());
-        schema.addField(AddFieldReq.builder().fieldName("audience").dataType(DataType.Int64).build());
-        schema.addField(AddFieldReq.builder().fieldName("vector").dataType(DataType.FloatVector).dimension(dimensions).build());
-        client.createCollection(CreateCollectionReq.builder().collectionName(name).collectionSchema(schema).build());
-        client.createIndex(CreateIndexReq.builder().collectionName(name)
-                .indexParams(List.of(IndexParam.builder().fieldName("vector")
-                        .indexType(IndexParam.IndexType.HNSW).metricType(IndexParam.MetricType.COSINE).build()))
-                .build());
-        client.loadCollection(LoadCollectionReq.builder().collectionName(name).build());
+        if (client.listIndexes(ListIndexesReq.builder().collectionName(name).fieldName("vector").build()).isEmpty()) {
+            client.createIndex(CreateIndexReq.builder().collectionName(name)
+                    .indexParams(List.of(IndexParam.builder().fieldName("vector")
+                            .indexType(IndexParam.IndexType.HNSW).metricType(IndexParam.MetricType.COSINE).build()))
+                    .build());
+        }
+        if (!client.getLoadState(GetLoadStateReq.builder().collectionName(name).build())) {
+            client.loadCollection(LoadCollectionReq.builder().collectionName(name).build());
+        }
         ready.put(name, Boolean.TRUE);
         log.info("Milvus collection 已创建并加载: {}", name);
     }

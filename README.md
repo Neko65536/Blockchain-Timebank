@@ -194,7 +194,7 @@ sequenceDiagram
 
 ### AI 能力
 
-- **RAG**：文档与 Outbox 同事务入库 → RabbitMQ 异步切分(600 码点)/Embedding → 按角色过滤 + 版本化向量 Top-5 → 引用溯源（引文须来自本次检索且为原文连续片段，否则拒答）。异步任务 180s 租约抢占，失败 5 次转 `REVIEW`。向量检索默认内存实现（小规模全量余弦），设 `rag.index=milvus` 可切换 Milvus（HNSW + COSINE，支持大规模 ANN）。
+- **RAG**：文档与 Outbox 同事务入库 → RabbitMQ 异步切分(600 码点)/Embedding → 按角色过滤 + 版本化向量 Top-5 → 引用溯源（引文须来自本次检索且为原文连续片段，否则拒答）。异步任务 180s 租约抢占，失败 5 次转 `REVIEW`。向量检索默认内存实现（小规模全量余弦），设 `rag.index=milvus` 可切换 Milvus（HNSW + COSINE）。Milvus模式按chunkId幂等写入向量，成功后发布文档版本。召回结果从数据库批量复核READY状态、角色和引用正文，已禁用文档即使仍有残留向量也无法用于回答。
 - **三个受限 Agent**（AgentScope `ReActAgent` 循环，原生 `tool_calls`）：
 
 | Agent | 工具与行为 |

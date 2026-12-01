@@ -45,6 +45,23 @@ class RagTests {
         assertEquals("NO_EVIDENCE",answers.answer(1,"活动报名").get("mode"));
         Map<String,Object> result=answers.answer(2,"活动报名");assertEquals("EXTRACTIVE",result.get("mode"));assertEquals(1,((List<?>)result.get("citations")).size());
     }
+    @Test void externalIndexPublicationAndRetractionFollowDatabaseState() {
+        VectorWriter writer = mock(VectorWriter.class);
+        knowledge = new KnowledgeService(jdbc, new DataSourceTransactionManager(jdbc.getDataSource()), embedding, json, Optional.of(writer));
+        ReflectionTestUtils.setField(knowledge, "mqEnabled", false);
+        doThrow(new IllegalStateException("unavailable")).doNothing().when(writer)
+                .upsert(anyString(),anyString(),anyString(),anyInt(),anyList());
+        String id = submit(2);
+        assertEquals("REVIEW", state(id));
+        assertEquals(0, knowledge.version());
+        knowledge.retry(id);
+        assertEquals("READY", state(id));
+        var candidates = List.of(new VectorIndex.Hit(id + ":0", id, "old title", "old text", 0, 1.0));
+        assertTrue(knowledge.publishedHits(candidates, 1).isEmpty());
+        assertEquals("活动报名", knowledge.publishedHits(candidates, 2).getFirst().getTitle());
+        knowledge.disable(id);
+        assertTrue(knowledge.publishedHits(candidates, 2).isEmpty());
+    }
     @Test void disableInvalidatesSnapshotAndCannotRevive() {
         String id=submit(0);knowledge.process(id);assertEquals("EXTRACTIVE",answers.answer(1,"活动报名").get("mode"));
         knowledge.disable(id);knowledge.process(id);assertEquals("DELETED",state(id));assertEquals("NO_EVIDENCE",answers.answer(1,"活动报名").get("mode"));

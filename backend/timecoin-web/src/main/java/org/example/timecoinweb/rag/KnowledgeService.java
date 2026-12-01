@@ -62,18 +62,21 @@ public class KnowledgeService {
         return id;
     }
     public void disable(String id) {
-        tx.executeWithoutResult(status -> {
+        String key = tx.execute(status -> {
             jdbc.queryForObject("select version_value from rag_revision where id=1 for update",Long.class);
             int changed=jdbc.update("update rag_document set state='DELETED',lease_token=null,lease_until=null where id=? and state<>'DELETED'",id);
             if (changed>0) { jdbc.update("delete from rag_chunk where document_id=?",id); jdbc.update("update rag_revision set version_value=version_value+1 where id=1"); }
+            var keys = jdbc.queryForList("select embedding_key from rag_document where id=? and state='DELETED'",String.class,id);
+            return keys.isEmpty() ? null : keys.getFirst();
         });
-        if (vectorWriter != null) {
-            try { vectorWriter.deleteDocument(embedding.key(), id); } catch (Exception e) { log.warn("外部向量库删除失败 documentId={}", id, e); }
+        if (vectorWriter != null && key != null) {
+            try { vectorWriter.deleteDocument(key, id); } catch (Exception e) { log.warn("外部向量库删除失败 documentId={}", id, e); }
         }
     }
     public void retry(String id) {
         int n=jdbc.update("update rag_document set state='RETRY',attempts=0,next_attempt=CURRENT_TIMESTAMP,last_error=null where id=? and state='REVIEW' and embedding_key=?",id,embedding.key());
         if(n==0) throw new ResponseStatusException(HttpStatus.CONFLICT,"仅可重试当前Embedding配置下的待处理文档");
+        if (!mqEnabled) process(id);
     }
     public void process(String id) {
         String token=UUID.randomUUID().toString();
@@ -89,32 +92,59 @@ public class KnowledgeService {
             for(int start=0;start<chunks.size();start+=16) vectors.addAll(embedding.embed(chunks.subList(start,Math.min(start+16,chunks.size()))));
             List<String> encoded=new ArrayList<>();
             for(double[] vector:vectors) encoded.add(json.writeValueAsString(vector));
-            tx.executeWithoutResult(status -> {
+            // 以不可变chunkId幂等写入；仅向量成功且仍持有租约时才对读端发布READY。
+            if (vectorWriter != null) {
+                var batch = new ArrayList<VectorWriter.Chunk>(chunks.size());
+                for (int i = 0; i < chunks.size(); i++) {
+                    batch.add(new VectorWriter.Chunk(id + ":" + i, chunks.get(i), i, vectors.get(i)));
+                }
+                vectorWriter.upsert(embedding.key(), id, (String) doc.get("title"), ((Number) doc.get("audience")).intValue(), batch);
+            }
+            boolean published = tx.execute(status -> {
                 // 统一锁序：版本行→文档行，与禁用操作一致，且提交时校验租约栅栏。
                 jdbc.queryForObject("select version_value from rag_revision where id=1 for update",Long.class);
                 int owned=jdbc.update("update rag_document set state='READY',lease_token=null,lease_until=null,last_error=null where id=? and state='PROCESSING' and lease_token=? and lease_until>CURRENT_TIMESTAMP",id,token);
-                if(owned==0) return;
+                if(owned==0) return false;
                 jdbc.update("delete from rag_chunk where document_id=?",id);
                 for(int i=0;i<chunks.size();i++) jdbc.update("insert into rag_chunk(id,document_id,ordinal_value,content,vector_json) values(?,?,?,?,?)",id+":"+i,id,i,chunks.get(i),encoded.get(i));
                 jdbc.update("update rag_revision set version_value=version_value+1 where id=1");
+                return true;
             });
-            // DB 提交后写外部向量后端（最终一致）：DB 是事实源，Milvus 失败不阻塞文档就绪，可从 DB 重建。
-            if (vectorWriter != null) {
-                try {
-                    List<VectorWriter.Chunk> vchunks = new ArrayList<>(chunks.size());
-                    for (int i = 0; i < chunks.size(); i++) vchunks.add(new VectorWriter.Chunk(id + ":" + i, chunks.get(i), i, vectors.get(i)));
-                    vectorWriter.upsert(embedding.key(), id, (String) doc.get("title"), ((Number) doc.get("audience")).intValue(), vchunks);
-                } catch (Exception e) {
-                    log.warn("外部向量库写入失败（可从 DB 重建）documentId={}", id, e);
-                }
+            if (!published && vectorWriter != null && "DELETED".equals(jdbc.queryForObject(
+                    "select state from rag_document where id=?", String.class, id))) {
+                vectorWriter.deleteDocument(embedding.key(), id);
             }
         } catch(Exception failed) {
             // 不保存模型响应、凭据或内部异常文本。
             int attempts=((Number)doc.get("attempts")).intValue();
             jdbc.update("update rag_document set state=?,lease_token=null,lease_until=null,last_error=?,next_attempt=? where id=? and state='PROCESSING' and lease_token=?",
-                    attempts>=5?"REVIEW":"RETRY","索引失败，请检查模型配置与服务状态",Timestamp.from(Instant.now().plusSeconds(Math.min(300,5L*attempts))),id,token);
+                    !mqEnabled || attempts>=5?"REVIEW":"RETRY","索引失败，请检查模型配置与服务状态",Timestamp.from(Instant.now().plusSeconds(Math.min(300,5L*attempts))),id,token);
         }
     }
+    /** 外部向量只提供候选和分数，引用内容、文档状态及角色权限以当前数据库为准。 */
+    public List<VectorIndex.Hit> publishedHits(List<VectorIndex.Hit> candidates, int role) {
+        if (vectorWriter == null || candidates.isEmpty()) return candidates;
+        var args = new ArrayList<Object>();
+        for (var hit : candidates) args.add(hit.getChunkId());
+        String placeholders = String.join(",", Collections.nCopies(args.size(), "?"));
+        args.add(embedding.key());
+        args.add(role);
+        args.add(role);
+        var allowed = new HashMap<String,Map<String,Object>>();
+        for (var row : jdbc.queryForList("select c.id,c.document_id,c.ordinal_value,c.content,d.title from rag_chunk c "
+                + "join rag_document d on d.id=c.document_id where c.id in (" + placeholders + ") "
+                + "and d.state='READY' and d.embedding_key=? and (?=3 or d.audience in (0,?))", args.toArray())) {
+            allowed.put((String) row.get("id"), row);
+        }
+        var hits = new ArrayList<VectorIndex.Hit>();
+        for (var hit : candidates) {
+            var row = allowed.get(hit.getChunkId());
+            if (row != null) hits.add(new VectorIndex.Hit(hit.getChunkId(), (String) row.get("document_id"),
+                    (String) row.get("title"), (String) row.get("content"), ((Number) row.get("ordinal_value")).intValue(), hit.getScore()));
+        }
+        return hits;
+    }
+
     static List<String> split(String text) {
         int[] points=text.codePoints().toArray(); List<String> chunks=new ArrayList<>();
         for(int start=0;start<points.length;start+=520) {

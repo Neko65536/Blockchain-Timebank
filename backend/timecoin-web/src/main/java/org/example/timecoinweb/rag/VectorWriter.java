@@ -7,7 +7,7 @@ import java.util.List;
  * 使「内存实现」（从 DB 重建，无需写）与「Milvus 实现」（需双写）可各自装配。
  */
 public interface VectorWriter {
-    /** 覆盖式写入某文档的全部 chunk（先删旧再插入）。 */
+    /** 同一文档内容不可变，按chunkId幂等写入。 */
     void upsert(String embeddingKey, String documentId, String title, int audience, List<Chunk> chunks);
     /** 删除某文档的全部 chunk。 */
     void deleteDocument(String embeddingKey, String documentId);

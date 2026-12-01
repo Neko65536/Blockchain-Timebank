@@ -62,7 +62,7 @@ class MiddlewareIntegrationTests {
     @Test
     void ragEmptyCacheHasShortTtlAndMutexRejectsDuplicateGeneration() {
         String question="不存在的资料"+UUID.randomUUID();
-        String key="timebank:rag:v1:"+Hash.sha3String(knowledge.version()+":1:"+embeddings.key()+":"+ai.groundingKey()+":extractive:0.2:"+question);
+        String key="timebank:rag:v2:"+Hash.sha3String(knowledge.version()+":1:"+embeddings.key()+":"+ai.groundingKey()+":extractive:0.2:"+question);
         redis.opsForValue().set(key+":lock","other-worker",java.time.Duration.ofSeconds(150));
         try {
             org.springframework.web.server.ResponseStatusException error=assertThrows(org.springframework.web.server.ResponseStatusException.class,()->answers.answer(1,question));

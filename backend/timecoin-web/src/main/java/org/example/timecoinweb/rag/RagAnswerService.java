@@ -30,7 +30,7 @@ public class RagAnswerService {
         String guard=model.guardrailReply(roleName,q);
         if(guard!=null) return response(guard,"GUARDRAIL",Collections.emptyList());
         long version=knowledge.version();
-        String key="timebank:rag:v1:"+Hash.sha3String(version+":"+role+":"+embedding.key()+":"+model.groundingKey()+":"+mode+":"+minimum+":"+q);
+        String key="timebank:rag:v2:"+Hash.sha3String(version+":"+role+":"+embedding.key()+":"+model.groundingKey()+":"+mode+":"+minimum+":"+q);
         String token=UUID.randomUUID().toString(); boolean locked=false;
         try {
             if(cached) {
@@ -43,6 +43,7 @@ public class RagAnswerService {
                 if(value!=null) { checkVersion(version); return json.readValue(value,Map.class); }
             }
             List<VectorIndex.Hit> hits=index.search(version,embedding.key(),role,embedding.embed(List.of(q)).get(0),5,minimum);
+            hits = knowledge.publishedHits(hits, role);
             Map<String,Object> result;
             if(hits.isEmpty()) result=response("知识库暂无足够依据，请补充问题或联系社区工作人员核实。","NO_EVIDENCE",List.of());
             else if("extractive".equals(mode)) {
