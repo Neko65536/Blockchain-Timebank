@@ -651,6 +651,41 @@ class TimecoinWebApplicationTests {
     }
 
     @Test
+    void competingDispatcherSkipsReservedDeliveryUntilRecovery() throws Exception {
+        mockChain(new AtomicBoolean(true), false);
+        var accepted = settlements.submitTransfer(2, "outbox-reserve-1", "USER_TRANSFER", "2", "10", BigInteger.ONE);
+        String id = (String) accepted.get("settlementId");
+        assertEquals(List.of(accepted), settlements.list(2, false));
+        assertTrue(settlements.list(3, false).isEmpty());
+        var dispatcher = spy(new org.example.timecoinweb.service.SettlementDispatcher(jdbc, null, settlements, routing));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatcher, "batchSize", 10);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("publisher timed out");
+            throw new java.io.IOException("broker confirm unavailable");
+        }).doNothing().when(dispatcher).publish(id);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var first = pool.submit(dispatcher::dispatch);
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                dispatcher.dispatch();
+                verify(dispatcher).publish(id);
+            } finally {
+                release.countDown();
+            }
+            first.get(5, TimeUnit.SECONDS);
+        }
+        assertEquals(0, jdbc.queryForObject("select send_count from settlement_outbox", Integer.class));
+        jdbc.update("update settlement_outbox set next_send=CURRENT_TIMESTAMP");
+        dispatcher.dispatch();
+        dispatcher.dispatch();
+        verify(dispatcher, times(2)).publish(id);
+        assertEquals(1, jdbc.queryForObject("select send_count from settlement_outbox", Integer.class));
+    }
+
+    @Test
     void transferRequestsAreIdempotentAndPayloadIsImmutable() throws Exception {
         mockChain(new AtomicBoolean(true), false);
         jdbc.update("update `user` set coin_balance=20 where id=2");

@@ -16,7 +16,6 @@ import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
-import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -36,14 +35,23 @@ public class SettlementDispatcher {
     /** confirm仅表示broker接收；未完成订单仍定期重投，覆盖发布后崩溃、broker恢复等窗口。 */
     @Scheduled(fixedDelayString = "${settlement.dispatch-ms:1000}", initialDelayString = "${settlement.dispatch-initial-ms:1000}")
     public void dispatch() {
-        List<String> ids = jdbc.queryForList("select o.order_id from settlement_outbox o join settlement_order s on s.id=o.order_id"+routing.bindingCondition()
+        List<Delivery> due = jdbc.query("select o.order_id,o.created_at,o.send_count from settlement_outbox o join settlement_order s on s.id=o.order_id"+routing.bindingCondition()
                 + "where "+routing.all("o.created_at")+" and "+routing.all("s.created_at")+" and o.next_send<=CURRENT_TIMESTAMP and ((s.state in ('PENDING','RETRY') and s.next_attempt<=CURRENT_TIMESTAMP) "
-                + "or (s.state='PROCESSING' and s.lease_until<CURRENT_TIMESTAMP)) order by o.next_send limit ?", String.class, batchSize);
-        for (String id : ids) {
+                + "or (s.state='PROCESSING' and s.lease_until<CURRENT_TIMESTAMP)) order by o.next_send limit ?",
+                (rs, n) -> new Delivery(rs.getString("order_id"), rs.getTimestamp("created_at"), rs.getInt("send_count")), batchSize);
+        for (Delivery delivery : due) {
+            String id = delivery.id();
             try {
+                // 用本行的分片键和数据库时钟抢占本轮发送。抢占后宕机也会在截止时重新可投。
+                int delaySeconds = Math.min(300, 10 << Math.min(delivery.confirmations(), 5));
+                int claimed = jdbc.update("update settlement_outbox set next_send=timestampadd(second,?,CURRENT_TIMESTAMP) "
+                                + "where created_at=? and order_id=? and send_count=? and next_send<=CURRENT_TIMESTAMP",
+                        delaySeconds, delivery.createdAt(), id, delivery.confirmations());
+                if (claimed == 0) continue;
                 publish(id);
-                jdbc.update("update settlement_outbox set confirmed_at=CURRENT_TIMESTAMP,send_count=send_count+1,next_send=? where "+routing.at("order",id)+" and order_id=?",
-                        Timestamp.from(Instant.now().plusSeconds(5)), id);
+                jdbc.update("update settlement_outbox set confirmed_at=CURRENT_TIMESTAMP,send_count=send_count+1 "
+                                + "where created_at=? and order_id=? and send_count=?",
+                        delivery.createdAt(), id, delivery.confirmations());
             } catch (Exception e) {
                 if (e instanceof InterruptedException) Thread.currentThread().interrupt();
                 log.warn("结算消息尚未确认，outbox保留重试 orderId={}", id);
@@ -52,6 +60,8 @@ public class SettlementDispatcher {
             }
         }
     }
+
+    private record Delivery(String id, Timestamp createdAt, int confirmations) {}
 
     public void publish(String id) throws Exception {
         CorrelationData correlation = new CorrelationData(UUID.randomUUID().toString());

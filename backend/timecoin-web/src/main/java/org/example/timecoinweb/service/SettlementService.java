@@ -132,11 +132,8 @@ public class SettlementService {
 
     public List<Map<String, Object>> list(int viewer, boolean admin) {
         String where = " where "+routing.all("created_at")+(admin ? "" : " and owner_id=?");
-        List<String> ids = admin ? jdbc.queryForList("select id from settlement_order"+where+" order by created_at desc limit 100", String.class)
-                : jdbc.queryForList("select id from settlement_order" + where + " order by created_at desc limit 100", String.class, viewer);
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (String id : ids) result.add(view(load(id)));
-        return result;
+        String sql = "select * from settlement_order" + where + " order by created_at desc,id desc limit 100";
+        return jdbc.query(sql, (rs, n) -> view(mapOrder(rs)), admin ? new Object[0] : new Object[]{viewer});
     }
 
     public Map<String, Object> retry(String id) {
@@ -258,15 +255,19 @@ public class SettlementService {
         throw new IllegalArgumentException("收付款账户不存在");
     }
     Order load(String id) {
-        List<Order> rows = jdbc.query("select * from settlement_order where "+routing.at("order",id)+" and id=?", (rs, n) -> {
-            Order o = new Order(); o.id = rs.getString("id"); o.payloadHash = rs.getString("payload_hash"); o.ownerId = rs.getInt("owner_id");
-            o.bizType = rs.getString("biz_type"); o.fromUser = rs.getString("from_user"); o.toUser = rs.getString("to_user"); o.amount = rs.getLong("amount");
-            o.activityId = (Integer) rs.getObject("activity_id"); o.volunteerId = (Integer) rs.getObject("volunteer_id");
-            o.state = rs.getString("state"); o.attempts = rs.getInt("attempts"); o.leaseToken = rs.getString("lease_token");
-            o.txHash = rs.getString("tx_hash"); o.lastError = rs.getString("last_error"); return o;
-        }, id);
+        List<Order> rows = jdbc.query("select * from settlement_order where "+routing.at("order",id)+" and id=?",
+                (rs, n) -> mapOrder(rs), id);
         if (rows.isEmpty()) throw new IllegalArgumentException("结算不存在");
         return rows.get(0);
+    }
+
+    private Order mapOrder(java.sql.ResultSet rs) throws java.sql.SQLException {
+        Order o = new Order(); o.id = rs.getString("id"); o.payloadHash = rs.getString("payload_hash"); o.ownerId = rs.getInt("owner_id");
+        o.bizType = rs.getString("biz_type"); o.fromUser = rs.getString("from_user"); o.toUser = rs.getString("to_user"); o.amount = rs.getLong("amount");
+        o.activityId = (Integer) rs.getObject("activity_id"); o.volunteerId = (Integer) rs.getObject("volunteer_id");
+        o.state = rs.getString("state"); o.attempts = rs.getInt("attempts"); o.leaseToken = rs.getString("lease_token");
+        o.txHash = rs.getString("tx_hash"); o.lastError = rs.getString("last_error");
+        return o;
     }
     private Map<String, Object> view(Order o) {
         Map<String, Object> result = new LinkedHashMap<>();
