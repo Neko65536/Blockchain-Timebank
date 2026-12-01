@@ -68,6 +68,34 @@ class BalanceReadCacheTest {
     }
 
     @Test
+    void invalidatedInFlightReadCannotRestoreOldBalance() throws Exception {
+        var cache = new BalanceReadCache(60);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var oldRead = pool.submit(() -> cache.get("u1", () -> {
+                started.countDown();
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("RPC release timed out");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return BigInteger.ONE;
+            }));
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                cache.invalidate("u1");
+                assertEquals(BigInteger.TWO, cache.get("u1", () -> BigInteger.TWO));
+            } finally {
+                release.countDown();
+            }
+            assertEquals(BigInteger.ONE, oldRead.get(5, TimeUnit.SECONDS));
+            assertEquals(BigInteger.TWO, cache.get("u1", () -> fail("fresh balance should be cached")));
+        }
+    }
+
+    @Test
     void invalidateRemovesEntry() {
         BalanceReadCache cache = new BalanceReadCache(60);
         AtomicInteger calls = new AtomicInteger();

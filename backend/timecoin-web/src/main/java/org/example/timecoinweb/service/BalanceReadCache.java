@@ -4,9 +4,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.math.BigInteger;
-import java.time.Instant;
+import com.github.benmanes.caffeine.cache.AsyncCache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.concurrent.ExecutionException;
 
 /**
@@ -19,36 +21,31 @@ import java.util.concurrent.ExecutionException;
  */
 @Component
 public class BalanceReadCache {
-    private final long ttlSeconds;
-    private final ConcurrentHashMap<String, Entry> cache = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, CompletableFuture<BigInteger>> inFlight = new ConcurrentHashMap<>();
+    private final boolean enabled;
+    private final AsyncCache<String, BigInteger> cache;
 
     public BalanceReadCache(@Value("${app.balance-cache-ttl-seconds:3}") long ttlSeconds) {
-        this.ttlSeconds = Math.max(0, ttlSeconds);
+        enabled = ttlSeconds > 0;
+        cache = Caffeine.newBuilder().maximumSize(10_000)
+                .expireAfterWrite(Duration.ofSeconds(Math.max(0, ttlSeconds))).buildAsync();
     }
 
-    public BigInteger get(String userId, java.util.function.Supplier<BigInteger> loader) {
-        if (ttlSeconds <= 0) return loader.get(); // 关闭缓存时直读
-        long now = Instant.now().getEpochSecond();
-        Entry cached = cache.get(userId);
-        if (cached != null && cached.expiresAt > now) return cached.value;
+    public BigInteger get(String userId, Supplier<BigInteger> loader) {
+        if (!enabled) return loader.get();
+        var pending = cache.getIfPresent(userId);
+        if (pending != null) return await(pending);
 
-        CompletableFuture<BigInteger> existing = inFlight.get(userId);
-        if (existing != null) return await(existing);
-        CompletableFuture<BigInteger> future = new CompletableFuture<>();
-        CompletableFuture<BigInteger> prev = inFlight.putIfAbsent(userId, future);
-        if (prev != null) return await(prev);
-
+        var loading = new CompletableFuture<BigInteger>();
+        pending = cache.asMap().putIfAbsent(userId, loading);
+        if (pending != null) return await(pending);
+        // 只完成已登记的future。失效后晚到的RPC不能将旧结果重新写入缓存。
         try {
             BigInteger value = loader.get();
-            if (value != null) cache.put(userId, new Entry(value, now + ttlSeconds));
-            future.complete(value);
+            loading.complete(value);
             return value;
-        } catch (RuntimeException e) {
-            future.completeExceptionally(e);
+        } catch (RuntimeException | Error e) {
+            loading.completeExceptionally(e);
             throw e;
-        } finally {
-            inFlight.remove(userId, future);
         }
     }
 
@@ -67,10 +64,9 @@ public class BalanceReadCache {
 
     /** 写操作后主动失效，避免 TTL 内的陈旧展示。 */
     public void invalidate(String userId) {
-        if (userId != null) cache.remove(userId);
+        if (userId != null) cache.asMap().remove(userId);
     }
 
-    public void clear() { cache.clear(); }
+    public void clear() { cache.asMap().clear(); }
 
-    private record Entry(BigInteger value, long expiresAt) {}
 }

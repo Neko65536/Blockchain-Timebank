@@ -3,7 +3,6 @@ package org.example.timecoinweb.controller;
 import org.example.pojo.Result;
 import org.example.pojo.User;
 import org.example.timecoinweb.mapper.RegisterMapper;
-import org.example.timecoinweb.service.BalanceReadCache;
 import org.example.timecoinweb.service.PasswordService;
 import org.example.timecoinweb.service.SettlementService;
 import org.example.timecoinweb.service.TimeCoinChainService;
@@ -25,7 +24,6 @@ class UserCoinControllerTest {
     private RegisterMapper registerMapper;
     private PasswordService passwordService;
     private SettlementService settlements;
-    private BalanceReadCache balanceCache;
 
     private String token(int id) {
         JwtUtils.configureSecret("test-secret-0123456789abcdef0123456789abcdef");
@@ -47,12 +45,10 @@ class UserCoinControllerTest {
         registerMapper = mock(RegisterMapper.class);
         passwordService = mock(PasswordService.class);
         settlements = mock(SettlementService.class);
-        balanceCache = mock(BalanceReadCache.class);
         ReflectionTestUtils.setField(controller, "timeCoinChainService", timeCoinChainService);
         ReflectionTestUtils.setField(controller, "registerMapper", registerMapper);
         ReflectionTestUtils.setField(controller, "passwordService", passwordService);
         ReflectionTestUtils.setField(controller, "settlements", settlements);
-        ReflectionTestUtils.setField(controller, "balanceCache", balanceCache);
     }
 
     private User currentUser(String pwd) {

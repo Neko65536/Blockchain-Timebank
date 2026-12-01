@@ -121,7 +121,7 @@ class SelfControllerTest {
     @SuppressWarnings("unchecked")
     void coinBalanceReadsChain() throws Exception {
         when(timeCoinChainService.isChainReady()).thenReturn(true);
-        when(timeCoinChainService.balanceOf("7")).thenReturn(BigInteger.valueOf(88));
+        when(timeCoinChainService.cachedBalanceOf("7")).thenReturn(BigInteger.valueOf(88));
 
         Result r = controller.coinBalance(token(7));
 

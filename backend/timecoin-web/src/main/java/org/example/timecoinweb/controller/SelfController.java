@@ -85,7 +85,7 @@ public class SelfController {
             return Result.success(body);
         }
         try {
-            BigInteger bal = timeCoinChainService.balanceOf(userId);
+            BigInteger bal = timeCoinChainService.cachedBalanceOf(userId);
             body.put("balance", bal.toString());
             body.put("chainReady", Boolean.TRUE);
             return Result.success(body);

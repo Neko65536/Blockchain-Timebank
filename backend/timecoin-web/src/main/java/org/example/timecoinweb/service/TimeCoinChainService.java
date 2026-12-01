@@ -45,6 +45,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class TimeCoinChainService {
 
+    private final BalanceReadCache balanceCache;
     private final BlockchainProperties blockchainProperties;
     private final ObjectProvider<Web3j> web3jProvider;
     private final ObjectProvider<Credentials> credentialsProvider;
@@ -162,6 +163,18 @@ public class TimeCoinChainService {
 
     private String businessKey(String type, String ref) {
         return StringUtils.hasText(type) && StringUtils.hasText(ref) ? type + ":" + ref : null;
+    }
+
+    public BigInteger cachedBalanceOf(String userId) {
+        return balanceCache.get(userId, () -> {
+            try {
+                return balanceOf(userId);
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IllegalStateException("余额查询失败", e);
+            }
+        });
     }
 
     public BigInteger balanceOf(String userId) throws Exception {
