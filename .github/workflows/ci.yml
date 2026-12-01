@@ -8,7 +8,7 @@ on:
 
 jobs:
   backend:
-    name: Backend (JDK 21 + tests)
+    name: Backend (JDK 21, tests and image)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,8 +18,10 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Build & test
-        run: mvn -B -ntp -f backend/pom.xml -pl timecoin-web -am test
+      - name: Test and package backend
+        run: mvn -B -ntp -f backend/pom.xml -pl timecoin-web -am package
+      - name: Build runtime image from the packaged JAR
+        run: docker build --file backend/Dockerfile --tag timebank-backend:${{ github.sha }} .
 
   frontend:
     name: Frontend (phone + pc build, lint & test)
