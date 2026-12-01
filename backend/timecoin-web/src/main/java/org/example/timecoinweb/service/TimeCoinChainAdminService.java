@@ -2,10 +2,8 @@ package org.example.timecoinweb.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.example.pojo.ChainAccountMirror;
 import org.example.pojo.User;
 import org.example.timecoinweb.config.BlockchainProperties;
-import org.example.timecoinweb.mapper.ChainAccountMirrorMapper;
 import org.example.timecoinweb.mapper.UserMapper;
 import org.springframework.stereotype.Service;
 
@@ -25,13 +23,13 @@ public class TimeCoinChainAdminService {
 
     private final TimeCoinChainService timeCoinChainService;
     private final UserMapper userMapper;
-    private final ChainAccountMirrorMapper chainAccountMirrorMapper;
+    private final BalanceSnapshotStore snapshots;
     private final BlockchainProperties blockchainProperties;
     private final ChainEventIndexService eventIndex;
 
     public Map<String, Object> overview(int eventLimit) {
         Map<String, Object> out = new HashMap<>();
-        List<User> allUsers = userMapper.selectUsers(null, null, null, null, null);
+        List<User> allUsers = userMapper.selectForBalanceOverview();
         if (allUsers == null) {
             allUsers = new ArrayList<>();
         }
@@ -50,64 +48,50 @@ public class TimeCoinChainAdminService {
         }
 
         out.put("ready", true);
+        var snapshot = snapshots.latest().orElse(null);
         List<Map<String, Object>> userRows = new ArrayList<>();
         BigInteger sum = BigInteger.ZERO;
         int holders = 0;
-        int mismatchCount = 0;
-        for (User u : allUsers) {
-            Map<String, Object> row = baseUserRow(u);
-            String chainUid = String.valueOf(u.getId());
-            row.put("chainUserId", chainUid);
-            long dbBalance = u.getCoinBalance() != null ? u.getCoinBalance() : 0L;
-            row.put("dbBalance", String.valueOf(dbBalance));
-            try {
-                BigInteger bal = timeCoinChainService.balanceOf(chainUid);
-                row.put("coinBalance", bal.toString());
-                boolean matched = dbBalance == bal.longValue();
-                row.put("balanceMatched", matched);
-                if (!matched) {
-                    mismatchCount++;
-                    row.put("balanceDiff", String.valueOf(bal.longValue() - dbBalance));
-                }
-                sum = sum.add(bal);
-                if (bal.signum() > 0) {
-                    holders++;
-                }
-            } catch (Exception e) {
-                log.warn("balanceOf 失败 userId={}", chainUid, e);
+        int missing = 0;
+        int mismatches = 0;
+        for (User user : allUsers) {
+            Map<String, Object> row = baseUserRow(user);
+            String id = String.valueOf(user.getId());
+            row.put("chainUserId", id);
+            var reading = snapshot == null ? null : snapshot.balances().get(id);
+            if (reading == null) {
                 row.put("coinBalance", null);
-                row.put("balanceError", e.getMessage());
+                row.put("dbBalance", String.valueOf(user.getCoinBalance() == null ? 0 : user.getCoinBalance()));
+                missing++;
+            } else {
+                if (applyReading(row, reading)) mismatches++;
+                BigInteger amount = new BigInteger(reading.chain());
+                sum = sum.add(amount);
+                if (amount.signum() > 0) holders++;
             }
             userRows.add(row);
         }
         out.put("users", userRows);
-        out.put("totalCirculating", sum.toString());
-        out.put("holdersCount", holders);
-        out.put("balanceMismatchCount", mismatchCount);
+        out.put("balanceScanStartedAt", snapshot == null ? null : snapshot.startedAt().toString());
+        out.put("balanceScanFinishedAt", snapshot == null ? null : snapshot.finishedAt().toString());
+        out.put("unmeasuredUsers", missing);
+        boolean complete = snapshot != null && missing == 0;
+        out.put("totalCirculating", complete ? sum.toString() : null);
+        out.put("holdersCount", complete ? holders : null);
 
         String platformId = blockchainProperties.getFeeRecipientUserId();
         if (platformId != null && !platformId.isEmpty()) {
-            Map<String, Object> platformRow = new HashMap<>();
-            platformRow.put("accountId", platformId);
-            platformRow.put("username", "平台账户");
-            try {
-                BigInteger chainBal = timeCoinChainService.balanceOf(platformId);
-                platformRow.put("coinBalance", chainBal.toString());
-                ChainAccountMirror mirror = chainAccountMirrorMapper.selectById(platformId);
-                long dbBal = mirror != null && mirror.getCoinBalance() != null ? mirror.getCoinBalance() : 0L;
-                platformRow.put("dbBalance", String.valueOf(dbBal));
-                boolean matched = dbBal == chainBal.longValue();
-                platformRow.put("balanceMatched", matched);
-                if (!matched) {
-                    mismatchCount++;
-                    platformRow.put("balanceDiff", String.valueOf(chainBal.longValue() - dbBal));
-                }
-            } catch (Exception e) {
-                platformRow.put("balanceError", e.getMessage());
+            Map<String, Object> platform = new HashMap<>();
+            platform.put("accountId", platformId);
+            platform.put("username", "平台账户");
+            if (snapshot != null && platformId.equals(snapshot.platformId()) && snapshot.platformBalance() != null) {
+                if (applyReading(platform, snapshot.platformBalance())) mismatches++;
+            } else {
+                platform.put("coinBalance", null);
             }
-            out.put("platformAccount", platformRow);
-            out.put("balanceMismatchCount", mismatchCount);
+            out.put("platformAccount", platform);
         }
+        out.put("balanceMismatchCount", mismatches);
 
         List<Map<String, Object>> events;
         try {
@@ -123,6 +107,16 @@ public class TimeCoinChainAdminService {
         out.put("mintEventCount", mints);
         out.put("transferEventCount", transfers);
         return out;
+    }
+
+    /** 对比同一轮采样时的数据库与链上值。 */
+    private static boolean applyReading(Map<String, Object> row, BalanceSnapshotStore.Reading reading) {
+        row.put("dbBalance", reading.db());
+        row.put("coinBalance", reading.chain());
+        boolean matched = reading.db().equals(reading.chain());
+        row.put("balanceMatched", matched);
+        if (!matched) row.put("balanceDiff", new BigInteger(reading.chain()).subtract(new BigInteger(reading.db())).toString());
+        return !matched;
     }
 
     private static Map<String, Object> baseUserRow(User u) {

@@ -41,6 +41,9 @@ public interface UserMapper {
      */
     List<User> selectUsers(@Param("role") Short role,@Param("address") String address,@Param("username") String username,@Param("minAge") Short minAge,@Param("maxAge") Short maxAge);
 
+    @Select("select id,username,email,role,coin_balance as coinBalance from `user` order by id")
+    List<User> selectForBalanceOverview();
+
     //更新图片本地地址
     @Update("update `user` set image=#{local},update_time=now() where id=#{id}")
     void updateImage(@Param("local") String local,@Param("id") Integer id);

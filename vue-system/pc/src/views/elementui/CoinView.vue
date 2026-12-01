@@ -15,17 +15,12 @@
       :closable="false"
       class="chain-alert"
     >
-      <template slot="title">
-        <span>配置已启用区块链，但<strong>当前无法连上节点</strong>（{{ overview.eventsError }}）。余额与事件将无法加载，数值会为 0。</span>
-      </template>
-      <div class="alert-detail">
-        请在项目 <code>TimeCoinSystem</code> 目录执行 <code>npx hardhat node</code> 保持 <code>127.0.0.1:8545</code> 监听，并确认已部署 TimeCoin 合约、<code>application.properties</code> 中合约地址与私钥一致。
-      </div>
+      <template slot="title">事件列表暂不可用：{{ overview.eventsError }}</template>
     </el-alert>
     <el-alert
       v-else-if="overview && overview.ready && !overview.eventsError"
-      title="已成功读取链上数据。链上 userId = 系统用户 ID（字符串）。增发 / 划转需合约 Owner 对应配置的私钥。"
-      type="success"
+      :title="balanceSnapshotLabel"
+      type="info"
       show-icon
       :closable="false"
       class="chain-alert"
@@ -35,12 +30,15 @@
       <el-button type="primary" icon="el-icon-refresh" :loading="pageLoading" @click="loadData">
         刷新数据
       </el-button>
+      <el-button v-if="overview && overview.ready" :loading="reconciling" @click="checkBalances">
+        核对最新余额
+      </el-button>
     </div>
 
     <SettlementList ref="settlements" admin />
     <GovernancePanel />
     <div class="dashboard">
-      <h2>链上流通总量（各用户余额之和）: {{ totalCirculatingDisplay }}</h2>
+      <h2>上次核对的用户余额合计: {{ totalCirculatingDisplay }}</h2>
       <div class="summary">
         <p>注册用户数: {{ registeredUsers }}</p>
         <p>持有时间币用户数（余额 &gt; 0）: {{ holdersCount }}</p>
@@ -189,6 +187,7 @@ export default {
   data() {
     return {
       pageLoading: false,
+      reconciling: false,
       overview: null,
       users: [],
       transactions: [],
@@ -218,7 +217,7 @@ export default {
       return (this.overview && this.overview.registeredUsers) || 0;
     },
     holdersCount() {
-      return (this.overview && this.overview.holdersCount) || 0;
+      return this.overview && this.overview.holdersCount != null ? this.overview.holdersCount : '—';
     },
     mintEventCount() {
       return (this.overview && this.overview.mintEventCount) || 0;
@@ -228,7 +227,13 @@ export default {
     },
     totalCirculatingDisplay() {
       if (!this.overview || this.overview.ready === false) return '—';
-      return this.overview.totalCirculating != null ? String(this.overview.totalCirculating) : '0';
+      return this.overview.totalCirculating != null ? String(this.overview.totalCirculating) : '—';
+    },
+    balanceSnapshotLabel() {
+      if (!this.overview.balanceScanFinishedAt) return '尚无本合约的余额核对记录。';
+      const time = this.overview.balanceScanFinishedAt.replace('T', ' ').slice(0, 19);
+      const missing = this.overview.unmeasuredUsers;
+      return '最近一轮余额核对完成于' + time + (missing ? '，其中' + missing + '个当前账户尚无读数。' : '。');
     },
     recentSummary() {
       const n = this.transactions.length;
@@ -316,9 +321,21 @@ export default {
     txPageChange(val) {
       this.txPage = val;
     },
+    async checkBalances() {
+      this.reconciling = true;
+      try {
+        const res = await request.post('/administrator/chain/reconcile?autoFix=false');
+        if (res.code === 1) await this.loadData();
+        else this.$message.error(res.msg || '余额核对失败');
+      } catch (e) {
+        this.$message.error('余额核对未完成');
+      } finally {
+        this.reconciling = false;
+      }
+    },
     loadData() {
       this.pageLoading = true;
-      request
+      return request
         .get('/administrator/chain/overview?eventLimit=100')
         .then((res) => {
           if (res.code !== 1 || !res.data) {

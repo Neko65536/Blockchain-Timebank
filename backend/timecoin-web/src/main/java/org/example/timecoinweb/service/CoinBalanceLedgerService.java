@@ -42,6 +42,7 @@ public class CoinBalanceLedgerService {
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
     private final org.example.timecoinweb.config.ShardRouting routing;
     private final BalanceReadCache balanceReadCache;
+    private final BalanceSnapshotStore snapshots;
 
     @Transactional(rollbackFor = Exception.class)
     public void recordMint(String userId, BigInteger amount, String txHash, String bizType, String bizRef) {
@@ -109,6 +110,8 @@ public class CoinBalanceLedgerService {
             return summary;
         }
 
+        LocalDateTime startedAt = LocalDateTime.now();
+        Map<String, BalanceSnapshotStore.Reading> balances = new HashMap<>();
         List<User> users = userMapper.selectAllForBalanceReconcile();
         if (users == null) {
             users = new ArrayList<>();
@@ -120,7 +123,8 @@ public class CoinBalanceLedgerService {
             long dbBalance = user.getCoinBalance() != null ? user.getCoinBalance() : 0L;
             try {
                 BigInteger chainBalance = timeCoinChainService.balanceOf(chainUserId);
-                long chainVal = chainBalance.longValue();
+                long chainVal = chainBalance.longValueExact();
+                balances.put(chainUserId, new BalanceSnapshotStore.Reading(String.valueOf(dbBalance), chainBalance.toString()));
                 if (dbBalance != chainVal) {
                     Map<String, Object> row = mismatchRow(chainUserId, user.getUsername(), dbBalance, chainVal);
                     mismatches.add(row);
@@ -143,6 +147,7 @@ public class CoinBalanceLedgerService {
         }
 
         String platformId = blockchainProperties.getFeeRecipientUserId();
+        BalanceSnapshotStore.Reading platformBalance = null;
         if (StringUtils.hasText(platformId)) {
             totalChecked++;
             ChainAccountMirror mirror = chainAccountMirrorMapper.selectById(platformId);
@@ -155,7 +160,8 @@ public class CoinBalanceLedgerService {
             long dbBalance = mirror.getCoinBalance() != null ? mirror.getCoinBalance() : 0L;
             try {
                 BigInteger chainBalance = timeCoinChainService.balanceOf(platformId);
-                long chainVal = chainBalance.longValue();
+                long chainVal = chainBalance.longValueExact();
+                platformBalance = new BalanceSnapshotStore.Reading(String.valueOf(dbBalance), chainBalance.toString());
                 if (dbBalance != chainVal) {
                     Map<String, Object> row = mismatchRow(platformId, "平台账户", dbBalance, chainVal);
                     mismatches.add(row);
@@ -178,6 +184,7 @@ public class CoinBalanceLedgerService {
         }
 
         summary.put("totalChecked", totalChecked);
+        snapshots.publish(new BalanceSnapshotStore.Snapshot(startedAt, LocalDateTime.now(), balances, platformId, platformBalance));
         summary.put("balanceMismatchCount", mismatches.size());
         summary.put("fixedCount", fixedCount);
         summary.put("mismatches", mismatches);

@@ -651,6 +651,25 @@ class TimecoinWebApplicationTests {
     }
 
     @Test
+    void overviewReadsCompletedSnapshotWithoutAccountRpcs() throws Exception {
+        mockChain(new AtomicBoolean(true), false);
+        doReturn(BigInteger.ZERO).when(chain).balanceOf(anyString());
+        doReturn(BigInteger.valueOf(91)).when(chain).balanceOf("1");
+        ledgerService.reconcileAll(false);
+        clearInvocations(chain);
+        mvc.perform(get("/administrator/chain/overview").header("token", token(1,3)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalCirculating").value("91"))
+                .andExpect(jsonPath("$.data.holdersCount").value(1))
+                .andExpect(jsonPath("$.data.users[0].balanceDiff").value("91"))
+                .andExpect(jsonPath("$.data.balanceScanFinishedAt").isString());
+        blockchain.setContractAddress("0x0000000000000000000000000000000000000002");
+        mvc.perform(get("/administrator/chain/overview").header("token", token(1,3)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.balanceScanFinishedAt").isEmpty())
+                .andExpect(jsonPath("$.data.totalCirculating").isEmpty());
+        verify(chain, never()).balanceOf(anyString());
+    }
+
+    @Test
     void adminDashboardReadsSupplyWithoutScanningAccounts() throws Exception {
         doReturn(true).when(chain).isChainReady();
         doReturn(new BigInteger("9007199254740993")).when(chain).totalSupply();

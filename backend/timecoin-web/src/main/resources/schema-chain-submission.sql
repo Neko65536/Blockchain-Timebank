@@ -55,3 +55,8 @@ CREATE TABLE IF NOT EXISTS governance_approval (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY(proposal_id,approver)
 );
+CREATE TABLE IF NOT EXISTS chain_balance_snapshot (
+  scope_id VARCHAR(66) PRIMARY KEY,
+  started_at TIMESTAMP(6) NOT NULL,
+  snapshot_json MEDIUMTEXT NOT NULL
+);
