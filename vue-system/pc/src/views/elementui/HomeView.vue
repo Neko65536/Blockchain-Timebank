@@ -21,9 +21,10 @@
           <!-- 代办 -->
           <div class="todo-list">
             <div class="todo-item">
-              <span>时间币总个数</span>
+              <span>{{ Number(userRole) === 3 ? '链上发行总量' : '时间币总个数' }}</span>
               <!-- 起始值 终点值 动画时间 -->
-              <count-to
+              <strong v-if="Number(userRole) === 3">{{ chainSupply === null ? '—' : chainSupply }}</strong>
+              <count-to v-else
                 :start-val="0"
                 :end-val="homeData.coinTotal"
                 :duration="1000"
@@ -315,6 +316,7 @@ export default {
   data() {
     return {
       homeData: emptyHomeData(),
+      chainSupply: null,
       list: [],
       name: '',
       userId: null,
@@ -459,26 +461,15 @@ export default {
         this.dashboardLoading = false;
       }
     },
-    /** 管理员首页「时间币总个数」显示链上各用户余额之和（需链已就绪） */
+    /** 合约总发行量保留整数字符串，避免大额数据被JS Number舍入。 */
     fetchChainCirculatingIfAdmin() {
       if (Number(this.userRole) !== 3) return Promise.resolve();
       return request
-        .get('/administrator/chain/overview?eventLimit=1')
+        .get('/administrator/chain/supply')
         .then((res) => {
-          if (res.code !== 1 || !res.data || res.data.ready === false) return;
-          const s = res.data.totalCirculating;
-          if (s == null || !this.homeData) return;
-          let n = 0;
-          try {
-            const str = String(s).trim();
-            n = parseInt(str, 10);
-            if (!Number.isFinite(n)) n = 0;
-          } catch (e) {
-            n = 0;
-          }
-          this.homeData = { ...this.homeData, coinTotal: n };
+          this.chainSupply = res.code === 1 && res.data && res.data.ready ? res.data.totalSupply : null;
         })
-        .catch(() => {});
+        .catch(() => { this.chainSupply = null; });
     },
     fetchNotices() {
       return request

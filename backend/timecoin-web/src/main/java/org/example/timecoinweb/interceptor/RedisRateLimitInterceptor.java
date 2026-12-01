@@ -25,7 +25,7 @@ public class RedisRateLimitInterceptor implements HandlerInterceptor {
     @Value("${app.rate-limit.heavy-get-enabled:true}") private boolean heavyGetEnabled;
     @Value("${app.rate-limit.heavy-get-limit:20}") private int heavyGetLimit;
     /** 重量 GET 路径前缀（逗号分隔） */
-    @Value("${app.rate-limit.heavy-get-paths:/administrator/chain/overview,/administrator/chain/settlements,/administrator/chain/transactions,/administrator/chain/reconcile/logs}")
+    @Value("${app.rate-limit.heavy-get-paths:/administrator/chain/overview,/administrator/chain/supply,/administrator/chain/settlements,/administrator/chain/transactions,/administrator/chain/reconcile/logs}")
     private String heavyGetPaths;
     /** 反向代理后是否信任 X-Forwarded-For 取真实 IP；仅在可信代理边界开启。 */
     @Value("${app.rate-limit.trust-forwarded-for:false}") private boolean trustForwardedFor;

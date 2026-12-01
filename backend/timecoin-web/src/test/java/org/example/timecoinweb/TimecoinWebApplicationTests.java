@@ -651,6 +651,16 @@ class TimecoinWebApplicationTests {
     }
 
     @Test
+    void adminDashboardReadsSupplyWithoutScanningAccounts() throws Exception {
+        doReturn(true).when(chain).isChainReady();
+        doReturn(new BigInteger("9007199254740993")).when(chain).totalSupply();
+        mvc.perform(get("/administrator/chain/supply").header("token", token(1,3)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalSupply").value("9007199254740993"));
+        verify(chain).totalSupply();
+        verify(chain, never()).balanceOf(anyString());
+    }
+
+    @Test
     void competingDispatcherSkipsReservedDeliveryUntilRecovery() throws Exception {
         mockChain(new AtomicBoolean(true), false);
         var accepted = settlements.submitTransfer(2, "outbox-reserve-1", "USER_TRANSFER", "2", "10", BigInteger.ONE);

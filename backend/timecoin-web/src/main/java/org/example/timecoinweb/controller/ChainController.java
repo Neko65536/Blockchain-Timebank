@@ -112,6 +112,14 @@ public class ChainController {
         }
     }
 
+    @GetMapping("/supply")
+    public Result supply() throws Exception {
+        if (!timeCoinChainService.isChainReady()) {
+            return Result.success(Map.of("ready", false, "reason", timeCoinChainService.getNotReadyReason()));
+        }
+        return Result.success(Map.of("ready", true, "totalSupply", timeCoinChainService.totalSupply().toString()));
+    }
+
     @PostMapping("/mint")
     public Result mint(@RequestBody MintBody body, @RequestHeader("token") String token,
                        @RequestHeader("Idempotency-Key") String requestId) {
