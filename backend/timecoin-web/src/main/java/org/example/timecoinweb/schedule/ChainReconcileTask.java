@@ -39,7 +39,8 @@ public class ChainReconcileTask implements ApplicationRunner {
         alertIfMismatch(coinBalanceLedgerService.reconcileAll(blockchainProperties.isReconcileAutoFix()));
     }
 
-    @Scheduled(fixedDelayString = "${blockchain.reconcile-interval-ms:1800000}")
+    @Scheduled(initialDelayString = "${blockchain.reconcile-interval-ms:1800000}",
+               fixedDelayString = "${blockchain.reconcile-interval-ms:1800000}")
     public void scheduledReconcile() {
         if (!blockchainProperties.isEnabled() || !blockchainProperties.isReconcileEnabled()) {
             return;

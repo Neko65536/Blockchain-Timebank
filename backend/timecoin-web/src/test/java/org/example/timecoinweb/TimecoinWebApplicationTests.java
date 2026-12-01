@@ -980,7 +980,20 @@ class TimecoinWebApplicationTests {
     void reconcileIncludesSettlementAndSupplyDimensions() throws Exception {
         mockChain(new AtomicBoolean(true), false);
         doReturn(List.of(new org.web3j.abi.datatypes.generated.Uint256(100))).when(chain).callView(any());
+        // 257笔已确认订单跨过一页，另有两笔分别缺交易哈希和确认凭据。
+        jdbc.update("""
+                insert into settlement_order(id,request_key,payload_hash,owner_id,biz_type,to_user,amount,state,tx_hash)
+                select concat('o',x),concat('r',x),'payload',1,'MINT','1',1,'SUCCEEDED',
+                       case when x=258 then null else concat('tx',x) end from system_range(1,259) as numbers(x)
+                """);
+        jdbc.update("""
+                insert into chain_submission(request_key,scope_key,payload_hash,tx_hash,raw_tx,state)
+                select concat('r',x),'scope','payload',concat('tx',x),'raw','CONFIRMED' from system_range(1,257) as numbers(x)
+                """);
         Map<String, Object> summary = ledgerService.reconcileAll(false);
+        assertEquals(2, summary.get("settlementMismatchCount"));
+        assertTrue(((List<?>) summary.get("settlementMismatches")).contains(
+                Map.of("settlementId", "o259", "issue", "tx_hash无CONFIRMED凭据", "txHash", "tx259")));
         assertTrue(summary.containsKey("settlementMismatches"), "应包含结算单对账维度");
         assertTrue(summary.containsKey("supplyConservation"), "应包含铸币守恒断言");
         Object supply = summary.get("supplyConservation");

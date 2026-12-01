@@ -204,32 +204,40 @@ public class CoinBalanceLedgerService {
         return summary;
     }
 
-    /**
-     * J11：结算单↔链上交易双向对账 + 铸币总量守恒断言。只读，不自动修改数据。
-     * - SUCCEEDED 的金额类结算单必须有 tx_hash 且链上凭据为 CONFIRMED
-     * - 链上铸币累计（chain_tx_log MINT）应等于各账户余额之和（user + 账户镜像）
-     */
+    /** 按主键翻页，并批量核对已确认凭据。结算与签名可能跨月，不按订单月份限制凭据。 */
     private int reconcileSettlements(Map<String, Object> result) {
-        java.util.List<Map<String, Object>> settlementIssues = new java.util.ArrayList<>();
-
-        // ① SUCCEEDED 结算单必须有已确认的链上凭据
-        java.util.List<Map<String, Object>> succeeded = jdbc.queryForList(
-                "select id, biz_type, amount, tx_hash from settlement_order where state='SUCCEEDED' and amount>0");
-        for (Map<String, Object> order : succeeded) {
-            String txHash = order.get("tx_hash") == null ? null : String.valueOf(order.get("tx_hash"));
-            if (txHash == null || txHash.isBlank()) {
-                settlementIssues.add(Map.of("settlementId", String.valueOf(order.get("id")), "issue", "SUCCEEDED但无tx_hash"));
-                continue;
+        int batchSize = 256;
+        List<Map<String, Object>> issues = new ArrayList<>();
+        String afterId = "";
+        while (true) {
+            var orders = jdbc.queryForList("select id,tx_hash from settlement_order where "
+                            + routing.all("created_at") + " and state='SUCCEEDED' and amount>0 and id>?"
+                            + " order by id limit ?", afterId, batchSize);
+            if (orders.isEmpty()) break;
+            var hashes = orders.stream().map(order -> (String) order.get("tx_hash"))
+                    .filter(StringUtils::hasText).distinct().toList();
+            var confirmed = new java.util.HashSet<String>();
+            if (!hashes.isEmpty()) {
+                String parameters = String.join(",", java.util.Collections.nCopies(hashes.size(), "?"));
+                confirmed.addAll(jdbc.queryForList("select tx_hash from chain_submission where "
+                                + routing.all("created_at") + " and state='CONFIRMED' and tx_hash in (" + parameters + ")",
+                        String.class, hashes.toArray()));
             }
-            Integer confirmed = jdbc.queryForObject(
-                    "select count(*) from chain_submission where tx_hash=? and state='CONFIRMED'", Integer.class, txHash);
-            if (confirmed == null || confirmed == 0) {
-                settlementIssues.add(Map.of("settlementId", String.valueOf(order.get("id")), "issue", "tx_hash无CONFIRMED凭据", "txHash", txHash));
+            for (var order : orders) {
+                String id = (String) order.get("id");
+                String hash = (String) order.get("tx_hash");
+                if (!StringUtils.hasText(hash)) {
+                    issues.add(Map.of("settlementId", id, "issue", "SUCCEEDED但无tx_hash"));
+                } else if (!confirmed.contains(hash)) {
+                    issues.add(Map.of("settlementId", id, "issue", "tx_hash无CONFIRMED凭据", "txHash", hash));
+                }
             }
+            if (orders.size() < batchSize) break;
+            afterId = (String) orders.getLast().get("id");
         }
-        result.put("settlementMismatches", settlementIssues);
-        result.put("settlementMismatchCount", settlementIssues.size());
-        return settlementIssues.size();
+        result.put("settlementMismatches", issues);
+        result.put("settlementMismatchCount", issues.size());
+        return issues.size();
     }
 
     private int reconcileSupply(Map<String, Object> result) throws Exception {
