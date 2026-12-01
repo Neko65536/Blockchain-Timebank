@@ -214,6 +214,8 @@ sequenceDiagram
 - 后端 **221 项单测**通过（`mvn test` 产出 jacoco 报告），行覆盖率 60.2%、分支覆盖率 50.3%；核心 AI/RAG 模块覆盖率高（agent 97%、rag 85%、interceptor 86%）。前端 phone 23 + pc 15 共 **38 项 Vitest 单测**（含 `.vue` 组件测试）。
 - RAG 评测集 24 条标注（16 可回答 / 8 无依据）；Agent 有 36 条 `deepseek-chat` 真实模型 live 基线（`performance/results/real-model-baseline-live.json`），加入越权护栏后越权拒绝率从 0% 升至 83%。
 
+非dev环境用Logstash编码器写单行JSON，保留traceId与异常堆栈。MyBatis默认跟随日志级别，需要查看SQL时可单独开启对应Mapper的DEBUG日志。
+
 ### 关键设计取舍
 
 | 问题 | 当前实现 |
