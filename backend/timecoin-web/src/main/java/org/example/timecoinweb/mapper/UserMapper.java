@@ -85,6 +85,6 @@ public interface UserMapper {
     @Update("update `user` set coin_balance = coin_balance - #{amount}, update_time = now() where id = #{id} and coin_balance >= #{amount}")
     int deductCoinBalance(@Param("id") Integer id, @Param("amount") long amount);
 
-    @Update("update `user` set coin_balance = #{balance}, balance_sync_time = now(), update_time = now() where id = #{id}")
-    void setCoinBalance(@Param("id") Integer id, @Param("balance") long balance);
+    @Update("update `user` set coin_balance = #{balance}, balance_sync_time = now(), update_time = now() where id = #{id} and coin_balance = #{observed}")
+    int reconcileBalance(@Param("id") Integer id, @Param("observed") long observed, @Param("balance") long balance);
 }

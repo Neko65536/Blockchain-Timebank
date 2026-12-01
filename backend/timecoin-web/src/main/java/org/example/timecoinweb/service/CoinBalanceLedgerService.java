@@ -131,13 +131,9 @@ public class CoinBalanceLedgerService {
                 if (dbBalance != chainVal) {
                     Map<String, Object> row = mismatchRow(chainUserId, user.getUsername(), dbBalance, chainVal);
                     mismatches.add(row);
-                    if (autoFix) {
-                        userMapper.setCoinBalance(user.getId(), chainVal);
-                        row.put("fixed", true);
-                        fixedCount++;
-                    } else {
-                        row.put("fixed", false);
-                    }
+                    boolean fixed = autoFix && userMapper.reconcileBalance(user.getId(), dbBalance, chainVal) == 1;
+                    row.put("fixed", fixed);
+                    if (fixed) fixedCount++;
                 }
             } catch (Exception e) {
                 log.warn("对账 balanceOf 失败 userId={}", chainUserId, e);
@@ -154,13 +150,7 @@ public class CoinBalanceLedgerService {
         if (StringUtils.hasText(platformId)) {
             totalChecked++;
             ChainAccountMirror mirror = chainAccountMirrorMapper.selectById(platformId);
-            if (mirror == null) {
-                mirror = new ChainAccountMirror();
-                mirror.setAccountId(platformId);
-                mirror.setCoinBalance(0L);
-                chainAccountMirrorMapper.insert(mirror);
-            }
-            long dbBalance = mirror.getCoinBalance() != null ? mirror.getCoinBalance() : 0L;
+            long dbBalance = mirror == null ? 0L : mirror.getCoinBalance();
             try {
                 BigInteger chainBalance = timeCoinChainService.balanceOf(platformId);
                 long chainVal = chainBalance.longValueExact();
@@ -168,13 +158,10 @@ public class CoinBalanceLedgerService {
                 if (dbBalance != chainVal) {
                     Map<String, Object> row = mismatchRow(platformId, "平台账户", dbBalance, chainVal);
                     mismatches.add(row);
-                    if (autoFix) {
-                        chainAccountMirrorMapper.setBalance(platformId, chainVal);
-                        row.put("fixed", true);
-                        fixedCount++;
-                    } else {
-                        row.put("fixed", false);
-                    }
+                    if (autoFix && mirror == null) chainAccountMirrorMapper.credit(platformId, 0L);
+                    boolean fixed = autoFix && chainAccountMirrorMapper.reconcileBalance(platformId, dbBalance, chainVal) == 1;
+                    row.put("fixed", fixed);
+                    if (fixed) fixedCount++;
                 }
             } catch (Exception e) {
                 log.warn("对账 platform balanceOf 失败 accountId={}", platformId, e);
@@ -306,8 +293,7 @@ public class CoinBalanceLedgerService {
             }
             return;
         }
-        ensureMirrorAccount(accountId);
-        chainAccountMirrorMapper.addBalance(accountId, amount);
+        chainAccountMirrorMapper.credit(accountId, amount);
     }
 
     private void debitAccount(String accountId, long amount) {
@@ -319,19 +305,9 @@ public class CoinBalanceLedgerService {
             }
             return;
         }
-        ensureMirrorAccount(accountId);
         int affected = chainAccountMirrorMapper.deductBalance(accountId, amount);
         if (affected == 0) {
             throw new IllegalStateException("平台余额镜像不一致，请核对台账后恢复原交易");
-        }
-    }
-
-    private void ensureMirrorAccount(String accountId) {
-        if (chainAccountMirrorMapper.selectById(accountId) == null) {
-            ChainAccountMirror mirror = new ChainAccountMirror();
-            mirror.setAccountId(accountId);
-            mirror.setCoinBalance(0L);
-            chainAccountMirrorMapper.insert(mirror);
         }
     }
 

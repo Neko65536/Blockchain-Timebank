@@ -1082,6 +1082,32 @@ class TimecoinWebApplicationTests {
     // ===== J11：对账维度扩展 =====
     @Autowired org.example.timecoinweb.service.CoinBalanceLedgerService ledgerService;
     @Autowired org.example.timecoinweb.service.IndexedLedgerAudit indexedAudit;
+    @Autowired org.example.timecoinweb.mapper.ChainAccountMirrorMapper mirrors;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void reconcileDoesNotOverwriteAnInterveningCredit() throws Exception {
+        mockChain(new AtomicBoolean(true), false);
+        String platform = blockchain.getFeeRecipientUserId();
+        jdbc.update("delete from chain_account_mirror where account_id=?", platform);
+        doReturn(BigInteger.ZERO).when(chain).balanceOf(anyString());
+        ledgerService.reconcileAll(false);
+        assertNull(mirrors.selectById(platform));
+
+        mirrors.credit(platform, 3);
+        doAnswer(call -> {
+            mirrors.credit(platform, 4);
+            return BigInteger.TEN;
+        }).when(chain).balanceOf(platform);
+        doAnswer(call -> {
+            userMapper.addCoinBalance(2, 5);
+            return BigInteger.TEN;
+        }).when(chain).balanceOf("2");
+        var report = ledgerService.reconcileAll(true);
+        assertEquals(0, report.get("fixedCount"));
+        assertEquals(7L, mirrors.selectById(platform).getCoinBalance());
+        assertEquals(5L, jdbc.queryForObject("select coin_balance from `user` where id=2", Long.class));
+    }
 
     @Test
     @org.springframework.transaction.annotation.Transactional
