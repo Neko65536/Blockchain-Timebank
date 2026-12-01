@@ -8,6 +8,8 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -42,6 +44,45 @@ class ReliabilityTests {
         // 恢复后可重新告警
         alerts.raise("STUCK_SUBMISSION", "0xabc", "WARN", "new");
         assertEquals(1, alerts.openAlerts(10).size());
+    }
+
+    @Test
+    void concurrentAlertsCreateOnceAndReopenResolvedRow() throws Exception {
+        int writers = 8;
+        var barrier = new CyclicBarrier(writers);
+        // Force all writers to reach the INSERT together (also reproduces the old check/insert race).
+        JdbcTemplate simultaneous = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override public int update(String sql, Object... args) {
+                if (sql.startsWith("insert into ops_alert")) {
+                    try { barrier.await(10, TimeUnit.SECONDS); }
+                    catch (Exception e) { throw new IllegalStateException(e); }
+                }
+                return super.update(sql, args);
+            }
+        };
+        var alerts = new OpsAlertService(simultaneous);
+        try (var pool = Executors.newFixedThreadPool(writers)) {
+            String originalId = null;
+            for (int round = 0; round < 2; round++) {
+                String detail = "round-" + round;
+                var futures = new ArrayList<Future<?>>();
+                for (int i = 0; i < writers; i++) {
+                    futures.add(pool.submit(() -> alerts.raise("RECONCILE_MISMATCH", "same-run", "CRITICAL", detail)));
+                }
+                for (var f : futures) f.get(15, TimeUnit.SECONDS);
+                assertEquals(1, jdbc.queryForObject("select count(*) from ops_alert", Integer.class));
+                var row = jdbc.queryForMap("select * from ops_alert");
+                assertEquals(0, ((Number) row.get("resolved")).intValue());
+                assertNull(row.get("resolved_at"));
+                assertEquals(detail, row.get("detail"));
+                if (originalId == null) originalId = (String) row.get("id");
+                else assertEquals(originalId, row.get("id"));
+                // A duplicate must not overwrite the first open alert.
+                new OpsAlertService(jdbc).raise("RECONCILE_MISMATCH", "same-run", "WARN", "duplicate");
+                assertEquals(detail, jdbc.queryForObject("select detail from ops_alert", String.class));
+                if (round == 0) alerts.resolve("RECONCILE_MISMATCH", "same-run");
+            }
+        }
     }
 
     @Test

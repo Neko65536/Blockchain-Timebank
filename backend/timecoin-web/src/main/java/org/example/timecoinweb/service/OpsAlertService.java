@@ -15,13 +15,14 @@ public class OpsAlertService {
 
     /** 同一 (kind,ref) 未恢复时不重复告警；恢复过可重新告警。 */
     public void raise(String kind, String ref, String severity, String detail) {
-        Integer open = jdbc.queryForObject(
-                "select count(*) from ops_alert where kind=? and ref=? and resolved=0", Integer.class, kind, ref);
-        if (open != null && open > 0) return;
-        // 已恢复的同键记录先清理，再插入新的未恢复告警（跨 H2/MySQL 兼容，避免 MERGE 方言差异）
-        jdbc.update("delete from ops_alert where kind=? and ref=? and resolved=1", kind, ref);
+        // 由(kind,ref)唯一键原子仲裁跨线程/跨实例竞争。未恢复时保留首次告警；
+        // 恢复后原位重开，避免先查后插的竞态及删除造成的空窗。resolved必须最后更新。
         jdbc.update("insert into ops_alert(id,kind,ref,severity,detail,resolved,created_at) "
-                        + "values(?,?,?,?,?,0,CURRENT_TIMESTAMP)",
+                        + "values(?,?,?,?,?,0,CURRENT_TIMESTAMP) on duplicate key update "
+                        + "severity=case when resolved=1 then values(severity) else severity end,"
+                        + "detail=case when resolved=1 then values(detail) else detail end,"
+                        + "created_at=case when resolved=1 then CURRENT_TIMESTAMP else created_at end,"
+                        + "resolved_at=null,resolved=0",
                 UUID.randomUUID().toString(), kind, ref, severity, detail);
     }
 
