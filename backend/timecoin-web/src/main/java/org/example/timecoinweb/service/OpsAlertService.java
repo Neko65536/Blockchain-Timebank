@@ -31,16 +31,18 @@ public class OpsAlertService {
                 kind, ref);
     }
 
+    public enum CheckStatus { COMPLETE, PENDING, FAILED }
+
     @org.springframework.transaction.annotation.Transactional
-    public void recordReconciliation(String scope, boolean complete, int mismatches) {
-        if (complete) {
+    public void recordReconciliation(String scope, CheckStatus status, int mismatches) {
+        if (status == CheckStatus.COMPLETE) {
             resolve("RECONCILE_INCOMPLETE", scope);
-        } else {
+        } else if (status == CheckStatus.FAILED) {
             raise("RECONCILE_INCOMPLETE", scope, "WARN", "对账未完成，详情见chain_reconcile_log");
         }
         if (mismatches > 0) {
             raise("RECONCILE_MISMATCH", scope, "CRITICAL", "账链不一致，差异明细见chain_reconcile_log");
-        } else if (complete) {
+        } else if (status == CheckStatus.COMPLETE) {
             resolve("RECONCILE_MISMATCH", scope);
         }
     }

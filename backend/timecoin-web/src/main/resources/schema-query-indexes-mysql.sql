@@ -32,6 +32,11 @@ PREPARE query_index_stmt FROM @query_index_ddl;
 EXECUTE query_index_stmt;
 DEALLOCATE PREPARE query_index_stmt;
 
+SET @query_index_ddl := (SELECT IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='settlement_order' AND INDEX_NAME='ix_settlement_tx_hash'), 'SELECT 1', 'CREATE INDEX ix_settlement_tx_hash ON settlement_order (tx_hash)'));
+PREPARE query_index_stmt FROM @query_index_ddl;
+EXECUTE query_index_stmt;
+DEALLOCATE PREPARE query_index_stmt;
+
 SET @query_index_ddl := (SELECT IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='activity' AND INDEX_NAME='ix_activity_status_updated'), 'SELECT 1', 'CREATE INDEX ix_activity_status_updated ON activity (status, update_time)'));
 PREPARE query_index_stmt FROM @query_index_ddl;
 EXECUTE query_index_stmt;

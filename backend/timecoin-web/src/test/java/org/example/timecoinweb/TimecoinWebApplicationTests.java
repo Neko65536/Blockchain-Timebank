@@ -1083,6 +1083,7 @@ class TimecoinWebApplicationTests {
     @Autowired org.example.timecoinweb.service.CoinBalanceLedgerService ledgerService;
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
     void reconcileIncludesSettlementAndSupplyDimensions() throws Exception {
         mockChain(new AtomicBoolean(true), false);
         doReturn(List.of(new org.web3j.abi.datatypes.generated.Uint256(100))).when(chain).callView(any());
@@ -1096,7 +1097,25 @@ class TimecoinWebApplicationTests {
                 insert into chain_submission(request_key,scope_key,payload_hash,tx_hash,raw_tx,state)
                 select concat('r',x),'scope','payload',concat('tx',x),'raw','CONFIRMED' from system_range(1,257) as numbers(x)
                 """);
+        String scope = blockchain.contractScope();
+        jdbc.update("insert into chain_index_progress(scope_id,next_block) values(?,11)", scope);
+        jdbc.update("""
+                insert into chain_index_event(scope_id,block_number,log_index,tx_hash,event_type,to_user,amount)
+                values (?,9,0,'tx1','MINT','1','1'), (?,9,1,'external','MINT','1','5'),
+                       (?,10,0,'unlinked','MINT','1','1'), (?,10,1,'pending','MINT','1','2'),
+                       (?,11,0,'outside','MINT','1','2')
+                """, scope, scope, scope, scope, scope);
+        jdbc.update("update settlement_order set biz_type='ADMIN_MINT' where id='o1'");
+        jdbc.update("insert into chain_tx_log(tx_type,to_account,amount,tx_hash,biz_type) values "
+                + "('MINT','1',1,'tx1','ADMIN_MINT'),('MINT','1',1,'unlinked','ADMIN_MINT')");
+        jdbc.update("insert into chain_submission(request_key,scope_key,payload_hash,tx_hash,raw_tx,state) "
+                + "values('waiting','scope','payload','pending','raw','SUBMITTED')");
         Map<String, Object> summary = ledgerService.reconcileAll(false);
+        var indexed = (org.example.timecoinweb.service.IndexedLedgerAudit.Result)summary.get("indexedLedger");
+        assertEquals(10L, indexed.indexedThroughBlock());
+        assertEquals(1, indexed.awaitingLedger());
+        assertEquals(List.of("external", "unlinked"), indexed.examples().stream()
+                .map(org.example.timecoinweb.service.IndexedLedgerAudit.Issue::txHash).toList());
         assertEquals(2, summary.get("settlementMismatchCount"));
         assertTrue(((List<?>) summary.get("settlementMismatches")).contains(
                 Map.of("settlementId", "o259", "issue", "tx_hash无CONFIRMED凭据", "txHash", "tx259")));
@@ -1107,7 +1126,7 @@ class TimecoinWebApplicationTests {
         assertTrue(((Map<?, ?>) supply).containsKey("totalMinted"));
         assertEquals(BigInteger.valueOf(100), ((Map<?, ?>) supply).get("chainTotalSupply"));
         assertEquals(false, ((Map<?, ?>) supply).get("balanced"));
-        assertEquals((int) summary.get("balanceMismatchCount") + (int) summary.get("settlementMismatchCount") + 1,
+        assertEquals((int) summary.get("balanceMismatchCount") + (int) summary.get("settlementMismatchCount") + 1 + indexed.mismatchCount(),
                 summary.get("mismatchCount"));
     }
 

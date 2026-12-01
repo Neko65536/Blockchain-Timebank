@@ -44,6 +44,7 @@ public class CoinBalanceLedgerService {
     private final BalanceReadCache balanceReadCache;
     private final BalanceSnapshotStore snapshots;
     private final OpsAlertService alerts;
+    private final IndexedLedgerAudit indexedLedgerAudit;
 
     @Transactional(rollbackFor = Exception.class)
     public void recordMint(String userId, BigInteger amount, String txHash, String bizType, String bizRef) {
@@ -103,13 +104,12 @@ public class CoinBalanceLedgerService {
         summary.put("chainReady", chainReady);
 
         if (!chainReady) {
-            summary.put("complete", false);
             summary.put("reason", timeCoinChainService.getNotReadyReason());
             summary.put("totalChecked", 0);
             summary.put("mismatchCount", 0);
             summary.put("fixedCount", 0);
             summary.put("mismatches", mismatches);
-            persistReconcileLog(0, 0, 0, false, summary);
+            persistReconcileLog(0, 0, 0, false, OpsAlertService.CheckStatus.FAILED, summary);
             return summary;
         }
 
@@ -197,21 +197,26 @@ public class CoinBalanceLedgerService {
 
         // J11：结算单↔链上交易双向对账 + 铸币总量守恒断言（只读，不自动改数据）
         int mismatchCount = mismatches.size();
+        boolean indexReady = true;
         try {
             mismatchCount += reconcileSettlements(summary);
             mismatchCount += reconcileSupply(summary);
+            var indexed = indexedLedgerAudit.check();
+            summary.put("indexedLedger", indexed);
+            mismatchCount += indexed.mismatchCount();
+            indexReady = !"WAITING_FOR_INDEX".equals(indexed.status()) && indexed.awaitingLedger() == 0;
         } catch (Exception e) {
             log.warn("扩展对账失败", e);
             summary.put("extendedReconcileError", e.getMessage());
         }
 
         summary.put("mismatchCount", mismatchCount);
-        boolean complete = balanceErrors.isEmpty() && !summary.containsKey("extendedReconcileError");
-        summary.put("complete", complete);
-        persistReconcileLog(totalChecked, mismatchCount, fixedCount, true, summary);
+        var status = indexReady ? OpsAlertService.CheckStatus.COMPLETE : OpsAlertService.CheckStatus.PENDING;
+        if (!balanceErrors.isEmpty() || summary.containsKey("extendedReconcileError")) status = OpsAlertService.CheckStatus.FAILED;
+        persistReconcileLog(totalChecked, mismatchCount, fixedCount, true, status, summary);
         if (mismatchCount > 0) {
             log.warn("时间币对账发现 {} 项不一致，已修正 {} 个账户余额", mismatchCount, fixedCount);
-        } else if (complete) {
+        } else if (status == OpsAlertService.CheckStatus.COMPLETE) {
             log.info("时间币余额对账完成，共检查 {} 个账户，全部一致", totalChecked);
         }
         return summary;
@@ -352,7 +357,9 @@ public class CoinBalanceLedgerService {
     }
 
     private void persistReconcileLog(int totalChecked, int mismatchCount, int fixedCount,
-                                     boolean chainReady, Map<String, Object> summary) {
+                                     boolean chainReady, OpsAlertService.CheckStatus status, Map<String, Object> summary) {
+        summary.put("complete", status == OpsAlertService.CheckStatus.COMPLETE);
+        summary.put("checkStatus", status);
         ChainReconcileLog logRow = new ChainReconcileLog();
         logRow.setRunTime(LocalDateTime.now());
         logRow.setTotalChecked(totalChecked);
@@ -366,7 +373,7 @@ public class CoinBalanceLedgerService {
         }
         chainReconcileLogMapper.insert(logRow);
         if (blockchainProperties.isEnabled()) {
-            alerts.recordReconciliation(blockchainProperties.contractScope(), Boolean.TRUE.equals(summary.get("complete")), mismatchCount);
+            alerts.recordReconciliation(blockchainProperties.contractScope(), status, mismatchCount);
         }
     }
 }
